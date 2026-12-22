@@ -78,6 +78,7 @@ export function createApp() {
         form: publicForm(cfg),
         university: CONFIG.university.name,
         contactEmail: CONFIG.university.email,
+        devQuickLogin: !CONFIG.isProd && !CONFIG.mail.host,
       });
     } catch (err) {
       return next(err);
