@@ -88,6 +88,50 @@ router.post(
   })
 );
 
+// Development-only convenience: generates a random OTP and signs in automatically.
+// Strictly disabled (404) in production OR whenever SMTP_HOST is configured.
+router.post(
+  '/auth/dev-quick-login',
+  asyncHandler(async (req, res) => {
+    if (CONFIG.isProd || CONFIG.mail.host) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    const rawEmail = String(req.body?.email || '').trim().toLowerCase();
+    const email = rawEmail || 'demo.candidate@example.com';
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address', errors: ['Enter a valid email address'] });
+    }
+
+    const code = newCode();
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + CONFIG.auth.otpTtlMs);
+    await query(
+      `INSERT INTO otp(email, code_hash, expires_at, attempts, sent_at)
+       VALUES($1, $2, $3::timestamptz, 0, $4::timestamptz)
+       ON CONFLICT(email) DO UPDATE SET
+         code_hash = EXCLUDED.code_hash,
+         expires_at = EXCLUDED.expires_at,
+         attempts = 0,
+         sent_at = EXCLUDED.sent_at`,
+      [email, hashCode(email, code), expiresAt, now]
+    );
+    await query('DELETE FROM otp WHERE email = $1', [email]);
+
+    await logAudit({
+      actorType: 'candidate',
+      actorName: email,
+      action: 'dev_quick_login',
+      targetType: 'auth',
+      targetId: email,
+      ip: req.ip,
+      meta: { note: 'local dev auto-OTP sign-in (SMTP disabled)' },
+    });
+
+    console.log(`[DEV] quick auto-OTP sign-in for ${email} (code=${code})`);
+    return res.json({ token: signJwt({ role: 'candidate', email }, '12h'), email, code });
+  })
+);
+
 // ---------- staff login (recruiters & administrators) ----------
 router.post(
   '/admin/login',

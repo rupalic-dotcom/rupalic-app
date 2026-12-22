@@ -32,7 +32,15 @@ function CandidateLogin({ onDone }) {
   const [notice, setNotice] = useState('');
   const [sending, setSending] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [devQuickEnabled, setDevQuickEnabled] = useState(false);
   const [wait, setWait] = useState(0);
+
+  useEffect(() => {
+    api('/catalog')
+      .then((c) => setDevQuickEnabled(Boolean(c?.devQuickLogin)))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (wait <= 0) return undefined;
@@ -86,6 +94,30 @@ function CandidateLogin({ onDone }) {
       setErr(x.message);
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const quickDevLogin = async () => {
+    setErr('');
+    setNotice('');
+    if (trimmedEmail && !emailLooksValid) {
+      setErr('Enter a valid email address (or leave blank to use demo.candidate@example.com).');
+      return;
+    }
+    setQuickBusy(true);
+    try {
+      const r = await api('/auth/dev-quick-login', {
+        method: 'POST',
+        body: { email: trimmedEmail || 'demo.candidate@example.com' },
+      });
+      setEmail(r.email);
+      setCode(r.code);
+      setCand(r.token, r.email);
+      onDone();
+    } catch (x) {
+      setErr(x.message);
+    } finally {
+      setQuickBusy(false);
     }
   };
 
@@ -168,12 +200,25 @@ function CandidateLogin({ onDone }) {
         <PrimaryButton
           type="submit"
           full
-          disabled={verifying || sending}
+          disabled={verifying || sending || quickBusy}
           style={{ marginTop: 24 }}
         >
           <span>{verifying ? 'Verifying…' : 'Verify & sign in'}</span>
           {!verifying && <IconArrowRight size={18} />}
         </PrimaryButton>
+
+        {devQuickEnabled && (
+          <button
+            type="button"
+            className="btn btn--ghost btn--full"
+            style={{ marginTop: 10, fontSize: 14, minHeight: 40 }}
+            disabled={quickBusy || verifying || sending}
+            onClick={quickDevLogin}
+            title="Local dev only — automatically disabled when SMTP or production mode is active"
+          >
+            {quickBusy ? 'Generating OTP & signing in…' : 'Quick sign-in with auto-OTP (dev only)'}
+          </button>
+        )}
       </form>
 
       <hr className="auth-divider" />
