@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import ExcelJS from 'exceljs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CONFIG } from './config.js';
 import { POSTS, RELIGIONS, CATEGORIES, findDept, allSchools, isHidden } from './catalog.js';
 import { getConfig, sanitize, saveConfig, publicForm, adminView, docLabels } from './formconfig.js';
@@ -18,8 +19,10 @@ import crypto from 'node:crypto';
 import { EMAIL_RE, sign, hashPw, checkPw, seedAdmin, allow, newCode, hashCode, sameHash, IS_TEST, candidateAuth, staffAuth, adminOnly } from './auth.js';
 seedAdmin();
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TMP_DIR = path.join(CONFIG.storageDir, 'tmp');
 const app = express();
+app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
@@ -33,7 +36,8 @@ const upload = multer({
 const uploadDocs = (req, res, next) => { const cfg = getConfig(); upload.fields(allDocKeys(cfg).map((n) => ({ name: n, maxCount: MULTI_DOCS.includes(n) || cfg.customDocs.find((d) => d.key === n)?.multi ? 10 : 1 })))(req, res, next); };
 const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => { console.error(e); res.status(500).json({ error: 'Server error: ' + (e.message || e), errors: ['Server error: ' + (e.message || e)] }); });
 
-// ---------- public ----------
+// ---------- healthcheck & public ----------
+app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
 app.get('/api/catalog', (_req, res) => res.json({ schools: allSchools(), posts: POSTS, religions: RELIGIONS, categories: CATEGORIES, form: publicForm(), university: CONFIG.university.name, contactEmail: CONFIG.university.email }));
 
 const moveFile = (from, to) => { try { fs.renameSync(from, to); } catch { fs.copyFileSync(from, to); fs.unlinkSync(from); } };
@@ -262,7 +266,7 @@ app.get('/api/admin/form-config/history/:id', adminOnly, wrap(async (req, res) =
 }));
 
 // serve built client in production
-const dist = path.resolve('../client/dist');
+const dist = path.resolve(__dirname, '..', '..', 'client', 'dist');
 if (fs.existsSync(dist)) { app.use(express.static(dist)); app.get(/^\/(?!api).*/, (_q, r) => r.sendFile(path.join(dist, 'index.html'))); }
 
 // any error that escapes a route (e.g. upload errors) -> readable JSON, and log it in the server window
@@ -274,4 +278,11 @@ app.use((err, _req, res, _next) => {
 process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
 process.on('uncaughtException', (e) => console.error('[uncaughtException]', e));
 
-app.listen(CONFIG.port, () => console.log(`DES recruitment API on :${CONFIG.port}`));
+if (process.env.NODE_ENV === 'production') {
+  if (CONFIG.jwtSecret === 'change-me-in-production') console.warn('[security] JWT_SECRET is using the default value. Set JWT_SECRET in Railway Variables.');
+  if (CONFIG.dataKey === '0'.repeat(64)) console.warn('[security] DATA_KEY is using the default zero key. Set a 64-hex-char DATA_KEY in Railway Variables.');
+  if (CONFIG.admin.pass === 'admin123') console.warn('[security] ADMIN_PASS is using the default password. Set ADMIN_PASS in Railway Variables before first boot.');
+  if (!process.env.STORAGE_DIR && !process.env.RAILWAY_VOLUME_MOUNT_PATH) console.warn('[storage] No STORAGE_DIR or Railway Volume detected; data is stored on ephemeral disk.');
+}
+
+app.listen(CONFIG.port, '0.0.0.0', () => console.log(`DES recruitment API on 0.0.0.0:${CONFIG.port}`));

@@ -6,8 +6,8 @@ const env = process.env;
 
 export const CONFIG = {
   port: Number(env.PORT || 4000),
-  publicUrl: env.PUBLIC_URL || 'http://localhost:5173', // used in links inside emails/SMS
-  storageDir: env.STORAGE_DIR || path.join(__dirname, '..', 'storage'),
+  publicUrl: env.PUBLIC_URL || (env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : 'http://localhost:5173'), // used in links inside emails/SMS
+  storageDir: env.STORAGE_DIR || env.RAILWAY_VOLUME_MOUNT_PATH || path.join(__dirname, '..', 'storage'),
   jwtSecret: env.JWT_SECRET || 'change-me-in-production',
   // Field-level encryption key (Aadhaar / PAN). 32 bytes hex. Generate: openssl rand -hex 32
   dataKey: env.DATA_KEY || '0'.repeat(64),
