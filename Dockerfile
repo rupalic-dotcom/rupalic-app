@@ -8,7 +8,7 @@ RUN npm ci
 COPY client/ ./
 RUN npm run build
 
-# 2. Production runtime (Node 22+ required for built-in node:sqlite)
+# 2. Production runtime (Node 22+)
 FROM node:22-slim AS runtime
 WORKDIR /app/server
 ENV NODE_ENV=production
@@ -18,9 +18,10 @@ RUN npm ci --omit=dev
 
 COPY server/assets ./assets
 COPY server/src ./src
+COPY server/scripts ./scripts
 COPY --from=client-build /app/client/dist /app/client/dist
 
 ENV PORT=4000
 EXPOSE 4000
 
-CMD ["node", "src/index.js"]
+CMD ["node", "src/server.js"]

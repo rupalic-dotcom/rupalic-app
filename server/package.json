@@ -3,15 +3,37 @@
   "version": "1.0.0",
   "type": "module",
   "private": true,
-  "scripts": { "start": "node --env-file-if-exists=.env src/index.js", "dev": "node --env-file-if-exists=.env --watch src/index.js", "test-mail": "node --env-file-if-exists=.env test/mail-test.js", "test": "node test/smoke.js" },
-  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "dev": "node --env-file-if-exists=.env --watch src/server.js",
+    "migrate": "node --env-file-if-exists=.env -e \"import { initPool, closePool } from './src/db/pool.js'; import { migrate } from './src/db/migrate.js'; initPool(); await migrate(); await closePool();\"",
+    "migrate:from-sqlite": "node --env-file-if-exists=.env scripts/migrate-sqlite-to-pg.js",
+    "test-mail": "node --env-file-if-exists=.env test/mail-test.js",
+    "test:unit": "node --test test/unit/*.test.js",
+    "test:integration": "node --test test/integration/*.test.js",
+    "test": "node --test test/unit/*.test.js test/integration/*.test.js",
+    "lint": "eslint src scripts test"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1195.0",
     "cors": "^2.8.5",
     "exceljs": "^4.4.0",
     "express": "^4.19.2",
+    "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
     "nodemailer": "^6.9.14",
-    "pdfkit": "^0.15.0"
+    "pdfkit": "^0.15.0",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3"
   }
 }
