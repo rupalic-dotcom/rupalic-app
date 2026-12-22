@@ -1,49 +1,68 @@
-# DES Pune University – Faculty Recruitment Portal
+# DES Pune University – Faculty Recruitment Portal (Version 2)
 
-React (Vite) front end + Node/Express back end + SQLite (built into Node 22) · PDFs via PDFKit · Excel via ExcelJS · Email via Nodemailer (sent from recruitment2027-28@despu.edu.in).
+React 18 (Vite) front end + modular Node.js 22 / Express back end + **PostgreSQL** (`pg` + versioned SQL migrations) · PDFs via PDFKit · streaming Excel via ExcelJS · email via Nodemailer · local or S3-compatible object storage.
 
-## Run
+## Quick Start (Local Development)
+
+1. Start PostgreSQL (via Docker Compose or your local Postgres server):
+   ```bash
+   docker compose up -d postgres
+   ```
+2. Install dependencies:
+   ```bash
+   npm run install:all
+   ```
+3. Configure `server/.env` from [server/.env.example](server/.env.example) (setting `DATABASE_URL`).
+4. Run the server and client in two terminals:
+   ```bash
+   # terminal 1 (runs PostgreSQL migrations automatically on boot)
+   npm run dev:server     # API on :4000
+   # terminal 2
+   npm run dev:client     # UI on :5173
+   ```
+
+## Production Build & Run
+
 ```bash
-npm run install:all
-# terminal 1
-cd server && npm run dev          # API on :4000   (login: hr / admin123 – change via env)
-# terminal 2
-cd client && npm run dev          # UI on :5173
+npm run build
+npm start
 ```
-Production: `npm start` (builds the UI and serves it from the API). Copy `server/.env.example` to environment variables first.
-Without SMTP settings the app runs in dev mode: emails are written to `server/storage/outbox/` and sign-in codes are printed in the server window.
-Smoke test: start the server with `STORAGE_DIR=/tmp/t`, then `STORAGE_DIR=/tmp/t node server/test/smoke.js`.
 
-## Accounts and login
-* **Candidates** sign in with their email: a 6-digit code is emailed (valid 10 min, 5 attempts, rate-limited). No passwords. The verified email is locked into the form, the draft is saved on the server (encrypted) after every change and restored on any device, and the candidate dashboard shows submitted applications with the PDF download. Documents are not kept in drafts.
-* **Recruiters** have individual accounts (Administrator or Recruiter). The first administrator is created from `ADMIN_USER` / `ADMIN_PASS` on first start; after that add people under *Users* in the console. Disabled accounts are locked out immediately.
-* Tests start the server with `NODE_ENV=test`, which fixes the email code to `123456`. **Never set NODE_ENV=test in production.**
-* Branding: maroon `#6a040f` + orange `#e85c04`, as on despu.edu.in. Put the university logo at `client/public/logo.png` (white/transparent PNG, ~42 px high) and it appears in the header.
+Before running with `NODE_ENV=production`, startup **enforces** strong secrets:
+- `DATABASE_URL` (PostgreSQL connection string)
+- `JWT_SECRET` (random, >= 32 chars)
+- `DATA_KEY` (64 hex chars / 32 bytes, non-zero; AES-256-GCM key for PAN, Aadhaar, and drafts)
+- `ADMIN_PASS` (must not be `admin123` when seeding the initial admin account)
 
-## What it does
-| Area | Behaviour |
+## Migrating Existing v1 SQLite Data to PostgreSQL
+
+```bash
+DATABASE_URL=postgresql://user:pass@host:5432/despu_recruitment \
+  npm --prefix server run migrate:from-sqlite -- --sqlite ./storage/db/recruitment.sqlite
+```
+
+This preserves all existing `users`, `settings`, `form_config_log`, `applications` (IDs, `app_no` sequence, encrypted PAN/Aadhaar), `documents`, `drafts`, and `notifications` inside a single PostgreSQL transaction.
+
+## Scripts
+
+| Command | Action |
 |---|---|
-| Candidate | 7-step form: Post (School → Department → Specialization → Post) · Basic details · Education (SSC/HSC/UG/PG/PhD/NET-SET) · Experience · Research · Projects, patents, portfolios · Documents + declaration. Draft is kept in the browser session. |
-| On submit | Candidate reviews every answer on step 8, ticks the declaration and confirms (no editing afterwards) → server-side validation → stored in SQLite → **PDF saved** (`storage/pdf`) → **one row per candidate in the Master Excel** → confirmation email with the PDF. Duplicate PAN for the same post/department is blocked. |
-| Recruiter (`/recruiter`) | Read-only: filters, eligible / review / not eligible, **one-page summary PDF**, application PDF, documents, **Master Excel**. |
-| Admin (`/admin`) | Everything the recruiter sees, plus **Form settings** (rename / hide / require fields, add fields and documents, open or close departments) and **Users**. |
+| `npm run migrate` | Run pending PostgreSQL migrations |
+| `npm --prefix server run migrate:from-sqlite` | One-time v1 SQLite → PostgreSQL migration |
+| `npm test` | Run unit + PostgreSQL integration tests (`node:test`) |
+| `npm run lint` | Run ESLint across `server/src`, `scripts`, and `test` |
 
-## Eligibility rules (`server/src/config.js`, `server/src/eligibility.js`)
-* **Assistant Professor** – Engineering (CS, ECE, EE, ME): M.E./M.Tech. mandatory, PhD preferred. Other departments: Master's ≥55% and NET/SET/SLET *or* PhD (UGC 2018).
-* **Associate Professor** – PhD awarded; ≥2 yrs after PhD; ≥7 Scopus/WoS/UGC-CARE journal papers; ≥8 yrs teaching/research in a University/College/accredited research institution (overlapping jobs are merged, industry years excluded).
-* **Professor** – PhD; ≥10 yrs teaching/research incl. ≥3 yrs as Associate Professor; ≥10 qualifying journal papers.
-* Result: **Eligible / Review / Not Eligible** with a pass/fail line for every criterion. All thresholds live in `RULES`; edit one file when UGC/AICTE norms change.
+## What v2 Changed
 
-## Production checklist
-* Replace the single admin login with university SSO / per-user accounts and roles (HR, Dean, Selection Committee); add audit log.
-* Set `DATA_KEY`, `JWT_SECRET`; serve over HTTPS; back up `storage/`. Document links use a `?token=` query for browser downloads – switch to short-lived signed URLs if you expose logs publicly.
-* Aadhaar is stored AES-256-GCM encrypted and shown masked; PAN is encrypted at rest. Define a retention period (DPDP Act 2023).
-* For >50k rows or multiple servers, move SQLite → PostgreSQL and uploads → object storage.
-
+- **PostgreSQL + JSONB:** Versioned SQL migrations, `UNIQUE` email/scope constraint preventing duplicate-submit races, `JSONB` expression indexes, server-side filtering, and pagination.
+- **Transactional submissions:** `POST /api/applications` runs inside a PostgreSQL transaction with automatic rollback & file cleanup on error.
+- **Hardened security:** Fail-fast production secret validation, `helmet` CSP/headers, restricted CORS, **no `?token=` JWT query params** (client downloads via `Authorization: Bearer` + Blob URLs), magic-byte upload checks (PDF/JPG/PNG), async `scrypt`, `token_version` JWT revocation, Excel formula-injection sanitization, PAN masking in bulk Excel (`EXCEL_INCLUDE_FULL_PAN=false`), Postgres-backed rate limiting, and `audit_logs`.
+- **Strict validation:** Zod v4 structural schema + full nested-array validation (`experience`, `projects`, `patents`, `responsibilities`, `publications`, `ug/pg.degree`, `marks <= outOf`).
+- **Storage adapter:** Supports local disk (`STORAGE_BACKEND=local`) or S3/R2/MinIO (`STORAGE_BACKEND=s3`).
+- **Streaming Excel & single-page summary:** Keyset-paginated streaming ExcelJS export and guaranteed single-page summary PDF.
+- **Eligibility fix:** `postPhdYears` counts only recognized academic institutions (`University`, `College`, `Accredited Research Institution`), matching `academicYears`.
+- **Dead v3 code removed:** Deleted unused `Respond.jsx`, `Interviews.jsx`, `interviews` table, `callLetterPdf`, `offerLetterPdf`, and `CONFIG.scoring`.
 
 ## Guides
-* `docs/EMAIL_AND_LOGIN_GUIDE.md` – candidate login, how email is sent, setting up recruitment2027-28@despu.edu.in.
-* `TECHNICAL.md` – technical details.
-* First administrator: `ADMIN_USER` / `ADMIN_PASS` (default `hr` / `admin123`) is an **administrator**; create recruiter accounts under Admin → Users.
-
-# rupalic-app
+- [TECHNICAL.md](TECHNICAL.md) — Version 2 architecture, schema, API, and deployment details.
+- [docs/EMAIL_AND_LOGIN_GUIDE.md](docs/EMAIL_AND_LOGIN_GUIDE.md) — Candidate OTP login and SMTP setup.

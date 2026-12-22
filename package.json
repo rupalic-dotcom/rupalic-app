@@ -8,6 +8,9 @@
     "install:all": "npm --prefix server install && npm --prefix client install",
     "dev:server": "npm --prefix server run dev",
     "dev:client": "npm --prefix client run dev",
+    "migrate": "npm --prefix server run migrate",
+    "test": "npm --prefix server test",
+    "lint": "npm --prefix server run lint",
     "build": "npm run install:all && npm --prefix client run build",
     "start": "npm --prefix server start"
   }
