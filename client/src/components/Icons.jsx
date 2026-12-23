@@ -181,3 +181,41 @@ export const IconClock = ({ size = 16, className }) => (
     <path d="M12 7v5l3 2" />
   </svg>
 );
+
+export const IconChevronRight = ({ size = 16, className }) => (
+  <svg {...base(size, className)}>
+    <path d="m9 6 6 6-6 6" />
+  </svg>
+);
+
+export const IconClipboardCheck = ({ size = 18, className }) => (
+  <svg {...base(size, className)}>
+    <rect x="5" y="4" width="14" height="17" rx="2" />
+    <path d="M9 4.5h6a1 1 0 0 0-1-1.5h-4a1 1 0 0 0-1 1.5Z" />
+    <path d="m9 13 2 2 4-4" />
+  </svg>
+);
+
+export const IconUsers = ({ size = 18, className }) => (
+  <svg {...base(size, className)}>
+    <circle cx="10" cy="8" r="3.5" />
+    <path d="M3.5 19.5a6.5 6.5 0 0 1 13 0" />
+    <path d="M16 5.2a3.2 3.2 0 0 1 0 5.6" />
+    <path d="M18.5 14.5a5 5 0 0 1 2 5" />
+  </svg>
+);
+
+export const IconPrinter = ({ size = 16, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M7 9V3h10v6" />
+    <rect x="4" y="9" width="16" height="8" rx="2" />
+    <path d="M7 14h10v7H7z" />
+  </svg>
+);
+
+export const IconRefresh = ({ size = 16, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5" />
+    <path d="M20 3.5v5h-5" />
+  </svg>
+);

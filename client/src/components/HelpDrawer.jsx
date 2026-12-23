@@ -50,7 +50,13 @@ function buildFaqs(contactEmail) {
   ];
 }
 
-export default function HelpDrawer({ open, onClose, returnFocusRef, contactEmail = '' }) {
+export default function HelpDrawer({
+  open,
+  onClose,
+  returnFocusRef,
+  fallbackFocusRef = null,
+  contactEmail = '',
+}) {
   const [expanded, setExpanded] = useState('start');
   const closeBtnRef = useRef(null);
   const panelRef = useRef(null);
@@ -88,9 +94,13 @@ export default function HelpDrawer({ open, onClose, returnFocusRef, contactEmail
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prevOverflow;
-      returnFocusRef?.current?.focus?.();
+      const primary = returnFocusRef?.current;
+      const fallback = fallbackFocusRef?.current;
+      if (primary && primary.offsetParent !== null) primary.focus();
+      else if (fallback && fallback.offsetParent !== null) fallback.focus();
+      else primary?.focus?.();
     };
-  }, [open, onClose, returnFocusRef]);
+  }, [open, onClose, returnFocusRef, fallbackFocusRef]);
 
   if (!open) return null;
   const faqs = buildFaqs(contactEmail);

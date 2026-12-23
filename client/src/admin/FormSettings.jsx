@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
+import { useAdminDirtyGuard } from './AdminWorkspace.jsx';
 import { LoadingState, StatusBadge } from '../components/ui.jsx';
 import { IconAlert, IconCheck, IconLock, IconPlus, IconTrash } from '../components/Icons.jsx';
 
@@ -21,16 +22,32 @@ export default function FormSettings() {
   const [err, setErr] = useState('');
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [openGroups, setOpenGroups] = useState(() => new Set());
   const [nd, setNd] = useState({ school: '', name: '', track: 'general', specializations: '' });
+
+  useAdminDirtyGuard(dirty || busy);
 
   useEffect(() => {
     api('/admin/form-config')
       .then((d) => {
         setData(d);
         setCfg(clone(d.config));
+        const secs = [...new Set((d.registry || []).map((r) => r.section))];
+        if (secs.length) setOpenGroups(new Set([secs[0]]));
       })
       .catch((e) => setErr(e.message));
   }, []);
+
+  // Warn before tab close / reload when unsaved edits exist
+  useEffect(() => {
+    if (!dirty && !busy) return undefined;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty, busy]);
 
   if (!cfg) {
     return err ? (
@@ -42,6 +59,8 @@ export default function FormSettings() {
       <LoadingState message="Loading form settings…" />
     );
   }
+
+  const sections = [...new Set(data.registry.map((r) => r.section))];
 
   const edit = (fn) => {
     const c = clone(cfg);
@@ -56,10 +75,74 @@ export default function FormSettings() {
       c.fields[path] = { ...(c.fields[path] || {}), ...patch };
     });
 
+  const toggleGroup = (sec) => {
+    setOpenGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(sec)) next.delete(sec);
+      else next.add(sec);
+      return next;
+    });
+  };
+
+  const revealGroupForError = (errorText) => {
+    const low = String(errorText || '').toLowerCase();
+    if (low.includes('additional field') || low.includes('drop-down') || low.startsWith('field ')) {
+      setTab('custom');
+    } else if (low.includes('document')) {
+      setTab('docs');
+    } else if (low.includes('department') || low.includes('school')) {
+      setTab('depts');
+    } else {
+      const match = data.registry.find((r) => low.includes(r.label.toLowerCase()));
+      if (match) {
+        setTab('fields');
+        setOpenGroups((prev) => new Set([...prev, match.section]));
+      }
+    }
+  };
+
   const save = async () => {
-    setBusy(true);
+    if (busy) return;
     setErr('');
     setMsg('');
+
+    // Client-side checks open the failing tab/group cleanly before sending
+    const badCustom = cfg.custom.find((f) => !String(f.label || '').trim());
+    if (badCustom) {
+      setTab('custom');
+      setErr('Every additional field needs a label.');
+      return;
+    }
+    const badSelect = cfg.custom.find((f) => {
+      if (f.type !== 'select') return false;
+      const opts = String(f._opts ?? (f.options || []).join(', '))
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean);
+      return opts.length < 2;
+    });
+    if (badSelect) {
+      setTab('custom');
+      setErr(`Field "${badSelect.label}": a drop-down needs at least two options.`);
+      return;
+    }
+    const badDoc = cfg.customDocs.find((d) => !String(d.label || '').trim());
+    if (badDoc) {
+      setTab('docs');
+      setErr('Every additional document needs a name.');
+      return;
+    }
+    const blankStd = data.registry.find(
+      (r) => cfg.fields[r.path]?.label !== undefined && !String(cfg.fields[r.path].label).trim()
+    );
+    if (blankStd) {
+      setTab('fields');
+      setOpenGroups((prev) => new Set([...prev, blankStd.section]));
+      setErr(`Standard field "${blankStd.label}" label cannot be blank.`);
+      return;
+    }
+
+    setBusy(true);
     try {
       const send = clone(cfg);
       send.custom = send.custom.map((f) => ({
@@ -90,15 +173,16 @@ export default function FormSettings() {
       );
     } catch (x) {
       setErr(x.message);
+      revealGroupForError(x.message);
     } finally {
       setBusy(false);
     }
   };
 
-  const sections = [...new Set(data.registry.map((r) => r.section))];
+  const showSaveBar = dirty || busy;
 
   return (
-    <div>
+    <div className={showSaveBar ? 'admin-ws__cfg-dirty-pad' : undefined}>
       <div className="page-header">
         <div>
           <h1 className="page-title">Application form settings</h1>
@@ -145,73 +229,101 @@ export default function FormSettings() {
 
       {tab === 'fields' && (
         <>
-          {sections.map((sec) => (
-            <section className="surface-card" key={sec}>
-              <h2 className="surface-card__title" style={{ marginBottom: 12 }}>
-                {sec}
-              </h2>
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Label shown to candidates</th>
-                      <th style={{ width: 90 }}>Show</th>
-                      <th style={{ width: 100 }}>Required</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.registry
-                      .filter((r) => r.section === sec)
-                      .map((r) => {
-                        const o = fld(r.path);
-                        const hidden = !!o.hidden;
-                        const req = o.required !== undefined ? o.required : r.req;
-                        return (
-                          <tr key={r.path}>
-                            <td>
-                              <div className="flex-row" style={{ flexWrap: 'nowrap', gap: 8 }}>
-                                <input
-                                  type="text"
-                                  className="cfg-input"
-                                  value={o.label ?? r.label}
-                                  onChange={(e) => setField(r.path, { label: e.target.value })}
-                                />
-                                {r.protected && (
-                                  <span
-                                    title="Protected field (rename only)"
-                                    style={{ color: 'var(--text-muted)', display: 'inline-flex' }}
-                                  >
-                                    <IconLock size={15} />
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td>
-                              <input
-                                type="checkbox"
-                                checked={!hidden}
-                                disabled={r.protected}
-                                onChange={(e) => setField(r.path, { hidden: !e.target.checked })}
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="checkbox"
-                                checked={!hidden && req}
-                                disabled={r.protected || hidden}
-                                onChange={(e) => setField(r.path, { required: e.target.checked })}
-                              />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          ))}
+          {sections.map((sec) => {
+            const items = data.registry.filter((r) => r.section === sec);
+            const isOpen = openGroups.has(sec);
+            const panelId = `cfg-sec-${sec.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+            return (
+              <section className="admin-ws__cfg-group" key={sec}>
+                <button
+                  type="button"
+                  className="admin-ws__cfg-summary"
+                  aria-expanded={isOpen}
+                  aria-controls={panelId}
+                  onClick={() => toggleGroup(sec)}
+                >
+                  <span
+                    className={`admin-disclosure-caret${isOpen ? ' open' : ''}`}
+                    aria-hidden="true"
+                  >
+                    &#9654;
+                  </span>
+                  <span>{sec}</span>
+                  <span className="admin-ws__cfg-count">({items.length})</span>
+                </button>
 
-          <section className="surface-card">
+                {isOpen && (
+                  <div className="admin-ws__cfg-body" id={panelId}>
+                    <div className="admin-ws__cfg-table-head" aria-hidden="true">
+                      <span>Label shown to candidates</span>
+                      <span>Show</span>
+                      <span>Required</span>
+                    </div>
+                    {items.map((r) => {
+                      const o = fld(r.path);
+                      const hidden = !!o.hidden;
+                      const req = o.required !== undefined ? o.required : r.req;
+                      const labelVal = o.label ?? r.label;
+                      const lockMsg = `${r.label} is protected and can only be renamed`;
+                      return (
+                        <div className="admin-ws__cfg-row" key={r.path}>
+                          <div className="admin-ws__cfg-label-cell">
+                            <input
+                              type="text"
+                              className="cfg-input"
+                              aria-label={`Label for ${r.label}`}
+                              value={labelVal}
+                              onChange={(e) => setField(r.path, { label: e.target.value })}
+                            />
+                            {r.protected ? (
+                              <span
+                                className="admin-ws__cfg-lock"
+                                title={lockMsg}
+                                aria-label={lockMsg}
+                                role="img"
+                              >
+                                <IconLock size={15} />
+                              </span>
+                            ) : (
+                              <span className="admin-ws__cfg-lock" aria-hidden="true" />
+                            )}
+                          </div>
+                          <div className="admin-ws__cfg-check-cell">
+                            <input
+                              id={`show-${r.path}`}
+                              type="checkbox"
+                              aria-label={`Show ${labelVal || r.label}${r.protected ? ' (locked)' : ''}`}
+                              checked={!hidden}
+                              disabled={r.protected}
+                              onChange={(e) => setField(r.path, { hidden: !e.target.checked })}
+                            />
+                            <label className="admin-ws__cfg-check-label" htmlFor={`show-${r.path}`}>
+                              Show
+                            </label>
+                          </div>
+                          <div className="admin-ws__cfg-check-cell">
+                            <input
+                              id={`req-${r.path}`}
+                              type="checkbox"
+                              aria-label={`Required ${labelVal || r.label}${r.protected ? ' (locked)' : ''}`}
+                              checked={!hidden && req}
+                              disabled={r.protected || hidden}
+                              onChange={(e) => setField(r.path, { required: e.target.checked })}
+                            />
+                            <label className="admin-ws__cfg-check-label" htmlFor={`req-${r.path}`}>
+                              Required
+                            </label>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+
+          <section className="surface-card" style={{ marginTop: 16 }}>
             <h2 className="surface-card__title" style={{ marginBottom: 12 }}>
               Sections on the &quot;Projects &amp; patents&quot; step
             </h2>
@@ -418,47 +530,54 @@ export default function FormSettings() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.docMeta.map((d) => (
-                    <tr key={d.key}>
-                      <td>
-                        <div className="flex-row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+                  {data.docMeta.map((d) => {
+                    const labelVal = cfg.docs[d.key]?.label ?? d.label;
+                    return (
+                      <tr key={d.key}>
+                        <td>
+                          <div className="flex-row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+                            <input
+                              type="text"
+                              className="cfg-input"
+                              aria-label={`Document name for ${d.label}`}
+                              value={labelVal}
+                              onChange={(e) =>
+                                edit((c) => {
+                                  c.docs[d.key] = { ...(c.docs[d.key] || {}), label: e.target.value };
+                                })
+                              }
+                            />
+                            {d.protected && (
+                              <span
+                                title="Protected document (rename only)"
+                                aria-label="Protected document (rename only)"
+                                role="img"
+                                style={{ color: 'var(--text-muted)', display: 'inline-flex' }}
+                              >
+                                <IconLock size={15} />
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td>
                           <input
-                            type="text"
-                            className="cfg-input"
-                            value={cfg.docs[d.key]?.label ?? d.label}
+                            type="checkbox"
+                            aria-label={`Show document ${labelVal || d.label}${d.protected ? ' (locked)' : ''}`}
+                            checked={!cfg.docs[d.key]?.hidden}
+                            disabled={d.protected}
                             onChange={(e) =>
                               edit((c) => {
-                                c.docs[d.key] = { ...(c.docs[d.key] || {}), label: e.target.value };
+                                c.docs[d.key] = {
+                                  ...(c.docs[d.key] || {}),
+                                  hidden: !e.target.checked,
+                                };
                               })
                             }
                           />
-                          {d.protected && (
-                            <span
-                              title="Protected document (rename only)"
-                              style={{ color: 'var(--text-muted)', display: 'inline-flex' }}
-                            >
-                              <IconLock size={15} />
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={!cfg.docs[d.key]?.hidden}
-                          disabled={d.protected}
-                          onChange={(e) =>
-                            edit((c) => {
-                              c.docs[d.key] = {
-                                ...(c.docs[d.key] || {}),
-                                hidden: !e.target.checked,
-                              };
-                            })
-                          }
-                        />
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -730,21 +849,25 @@ export default function FormSettings() {
                         type="button"
                         className="btn btn--ghost btn--sm"
                         onClick={async () => {
-                          const c = await api('/admin/form-config/history/' + h.id);
-                          setCfg(
-                            clone({
-                              fields: {},
-                              sections: {},
-                              custom: [],
-                              docs: {},
-                              customDocs: [],
-                              depts: { add: [], hide: [] },
-                              ...c,
-                            })
-                          );
-                          setDirty(true);
-                          setTab('fields');
-                          setMsg('Version loaded into the editor. Press Save changes to apply it.');
+                          try {
+                            const c = await api('/admin/form-config/history/' + h.id);
+                            setCfg(
+                              clone({
+                                fields: {},
+                                sections: {},
+                                custom: [],
+                                docs: {},
+                                customDocs: [],
+                                depts: { add: [], hide: [] },
+                                ...c,
+                              })
+                            );
+                            setDirty(true);
+                            setTab('fields');
+                            setMsg('Version loaded into the editor. Press Save changes to apply it.');
+                          } catch (e) {
+                            setErr(e.message || 'Could not load saved version.');
+                          }
                         }}
                       >
                         Load
@@ -765,34 +888,34 @@ export default function FormSettings() {
         </section>
       )}
 
-      <div className="sticky-savebar">
-        <button
-          type="button"
-          className="btn btn--success"
-          disabled={busy || !dirty}
-          onClick={save}
-        >
-          <IconCheck size={16} />
-          <span>{busy ? 'Saving…' : 'Save changes'}</span>
-        </button>
-        {dirty && (
-          <>
-            <span style={{ color: 'var(--warning)', fontSize: 14, fontWeight: 500 }}>
-              You have unsaved changes.
-            </span>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={() => {
-                setCfg(clone(data.config));
-                setDirty(false);
-              }}
-            >
-              Discard changes
-            </button>
-          </>
-        )}
-      </div>
+      {showSaveBar && (
+        <div className="sticky-savebar" role="region" aria-label="Unsaved form settings">
+          <button
+            type="button"
+            className="btn btn--success"
+            disabled={busy || !dirty}
+            onClick={save}
+          >
+            <IconCheck size={16} />
+            <span>{busy ? 'Saving…' : 'Save changes'}</span>
+          </button>
+          <span style={{ color: 'var(--warning)', fontSize: 14, fontWeight: 500 }}>
+            {busy ? 'Saving changes…' : 'You have unsaved changes.'}
+          </span>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            disabled={busy}
+            onClick={() => {
+              setCfg(clone(data.config));
+              setDirty(false);
+              setErr('');
+            }}
+          >
+            Discard
+          </button>
+        </div>
+      )}
     </div>
   );
 }

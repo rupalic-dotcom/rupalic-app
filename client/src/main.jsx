@@ -18,6 +18,8 @@ import Applications from './admin/Applications.jsx';
 import ApplicationDetail from './admin/ApplicationDetail.jsx';
 import FormSettings from './admin/FormSettings.jsx';
 import Users from './admin/Users.jsx';
+import Scrutiny from './admin/Scrutiny.jsx';
+import AdminWorkspace from './admin/AdminWorkspace.jsx';
 import AppHeader from './components/AppHeader.jsx';
 import AppFooter from './components/AppFooter.jsx';
 import HelpDrawer from './components/HelpDrawer.jsx';
@@ -147,12 +149,21 @@ function StaffLayout({ role, contactEmail }) {
   );
 }
 
+function AdminGuard({ contactEmail }) {
+  const me = getStaff();
+  if (!getToken() || me?.role !== 'admin') {
+    return <Navigate to="/admin/login" replace />;
+  }
+  return <AdminWorkspace contactEmail={contactEmail} showScrutiny />;
+}
+
 const StaffRoutes = (role) => (
   <>
-    <Route index element={<Applications base={'/' + role} />} />
+    <Route index element={<Applications base={'/' + role} adminLayout={role === 'admin'} />} />
     <Route path="applications/:id" element={<ApplicationDetail base={'/' + role} />} />
     {role === 'admin' && (
       <>
+        <Route path="scrutiny" element={<Scrutiny />} />
         <Route path="form" element={<FormSettings />} />
         <Route path="users" element={<Users />} />
       </>
@@ -174,7 +185,7 @@ function App() {
         <Route path="/recruiter" element={<StaffLayout role="recruiter" contactEmail={contactEmail} />}>
           {StaffRoutes('recruiter')}
         </Route>
-        <Route path="/admin" element={<StaffLayout role="admin" contactEmail={contactEmail} />}>
+        <Route path="/admin" element={<AdminGuard contactEmail={contactEmail} />}>
           {StaffRoutes('admin')}
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
