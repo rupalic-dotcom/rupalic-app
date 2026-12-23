@@ -58,7 +58,7 @@ export async function api(path, { method = 'GET', body, form } = {}) {
 }
 
 // Authenticated file downloads via Authorization header + Blob URL (never puts JWT in URL query strings)
-async function fetchProtectedFile(path, { admin, filename, openInTab = false }) {
+async function fetchProtectedFile(path, { admin, filename, openInTab = false, throwOnError = false }) {
   const headers = {};
   const t = admin ? getToken() : getCand().token;
   if (t) headers.authorization = 'Bearer ' + t;
@@ -66,6 +66,7 @@ async function fetchProtectedFile(path, { admin, filename, openInTab = false }) 
   const r = await fetch('/api' + path, { headers });
   if (r.status === 401) {
     handleUnauthorized(path, admin);
+    if (throwOnError) throw new Error('Your session has expired. Please sign in again.');
     return;
   }
   if (!r.ok) {
@@ -106,8 +107,15 @@ async function fetchProtectedFile(path, { admin, filename, openInTab = false }) 
 export const openAdminFile = (path, filename) =>
   fetchProtectedFile(path, { admin: true, filename, openInTab: true }).catch((e) => alert(e.message));
 
-export const downloadAdminFile = (path, filename) =>
-  fetchProtectedFile(path, { admin: true, filename, openInTab: false }).catch((e) => alert(e.message));
+export const downloadAdminFile = (path, filename, opts = {}) => {
+  const promise = fetchProtectedFile(path, {
+    admin: true,
+    filename,
+    openInTab: false,
+    throwOnError: !!opts.throwOnError,
+  });
+  return opts.throwOnError ? promise : promise.catch((e) => alert(e.message));
+};
 
 export const openCandidateFile = (path, filename) =>
   fetchProtectedFile(path, { admin: false, filename, openInTab: true }).catch((e) => alert(e.message));

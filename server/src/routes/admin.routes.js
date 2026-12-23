@@ -14,6 +14,16 @@ import { getReadStream } from '../services/storage.service.js';
 import { summaryPdf } from '../services/pdf.service.js';
 import { refreshMasterExcel, streamMasterExcel } from '../services/excel.service.js';
 import { logAudit } from '../services/audit.service.js';
+import { allow } from '../middleware/rateLimit.js';
+import { uploadScrutinyWorkbook } from '../middleware/scrutinyUpload.js';
+import {
+  ScrutinyImportError,
+  importScrutinyWorkbook,
+  removeTempFileSafely,
+} from '../services/scrutinyImport.service.js';
+import { runScrutinyBatch } from '../services/scrutiny.service.js';
+import { parseStrictIsoDate } from '../services/scrutinyEvaluator.service.js';
+import { FULL_RULE_IDENTIFIER, POLICY_ID } from '../config/scrutiny/policy.js';
 
 const router = express.Router();
 const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -469,6 +479,112 @@ router.get(
     if (!row) return res.status(404).json({ error: 'Not found' });
     return res.json(row.config);
   })
+);
+
+// ---------- Application scrutiny preview (admin only, read-only, advisory) ----------
+router.post(
+  '/scrutiny/preview',
+  adminOnly,
+  asyncHandler(async (req, res, next) => {
+    const ok = await allow(`scrutiny:${req.user.uid}`, 30, 15 * 60 * 1000);
+    if (!ok) {
+      return res.status(429).json({
+        error: 'Too many scrutiny preview requests. Please wait a few minutes and try again.',
+      });
+    }
+    return next();
+  }),
+  uploadScrutinyWorkbook,
+  async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cutoffRaw = String(req.body?.cutoffDate ?? '').trim();
+    const cutoffValid = /^\d{4}-\d{2}-\d{2}$/.test(cutoffRaw) && parseStrictIsoDate(cutoffRaw);
+
+    if (!cutoffValid) {
+      await removeTempFileSafely(req.file?.path);
+      return res.status(400).json({
+        error: 'Provide a valid recruitment cutoff date in YYYY-MM-DD format.',
+        code: 'INVALID_CUTOFF_DATE',
+      });
+    }
+
+    try {
+      const imported = await importScrutinyWorkbook(req.file.path, {
+        originalName: req.file.originalname,
+      });
+
+      const result = await runScrutinyBatch({
+        imported,
+        cutoffDate: cutoffRaw,
+      });
+
+      await logAudit({
+        actorType: req.user.role,
+        actorId: req.user.uid,
+        actorName: req.user.user,
+        action: 'scrutiny_preview',
+        targetType: 'scrutiny',
+        targetId: POLICY_ID,
+        ip: req.ip,
+        meta: {
+          cutoffDate: result.cutoffDate,
+          ruleIdentifier: result.ruleIdentifier,
+          rows: result.summary.rows,
+          matched: result.summary.matched,
+          evaluated: result.summary.evaluated,
+          needsReview: result.summary.needsReview,
+          discrepancies: result.summary.discrepancies,
+          outcome: 'ok',
+        },
+      });
+
+      return res.status(200).json(result);
+    } catch (err) {
+      if (err instanceof ScrutinyImportError || (err.status && err.status < 500)) {
+        await logAudit({
+          actorType: req.user.role,
+          actorId: req.user.uid,
+          actorName: req.user.user,
+          action: 'scrutiny_preview',
+          targetType: 'scrutiny',
+          targetId: POLICY_ID,
+          ip: req.ip,
+          meta: {
+            cutoffDate: cutoffRaw,
+            ruleIdentifier: FULL_RULE_IDENTIFIER,
+            outcome: 'rejected',
+            status: err.status,
+            code: err.code || 'VALIDATION_ERROR',
+          },
+        });
+        return res.status(err.status).json({
+          error: err.message,
+          code: err.code || 'VALIDATION_ERROR',
+        });
+      }
+
+      console.error('[scrutiny] service error:', err?.name || 'Error');
+      await logAudit({
+        actorType: req.user.role,
+        actorId: req.user.uid,
+        actorName: req.user.user,
+        action: 'scrutiny_preview',
+        targetType: 'scrutiny',
+        targetId: POLICY_ID,
+        ip: req.ip,
+        meta: {
+          cutoffDate: cutoffRaw,
+          ruleIdentifier: FULL_RULE_IDENTIFIER,
+          outcome: 'error',
+        },
+      });
+      return res.status(503).json({
+        error: 'Scrutiny service is temporarily unavailable. Please try again later.',
+      });
+    } finally {
+      await removeTempFileSafely(req.file?.path);
+    }
+  }
 );
 
 // ---------- Audit logs (admin only) ----------

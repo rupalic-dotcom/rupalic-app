@@ -2,10 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { IconClose, IconExternalLink } from './Icons.jsx';
 
-export default function AppFooter({ contactEmail = '' }) {
+export default function AppFooter({ contactEmail = '', hideAdminLogin = false, className = '' }) {
   const year = new Date().getFullYear();
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const closeRef = useRef(null);
+  const triggerRef = useRef(null);
 
   useEffect(() => {
     if (!privacyOpen) return undefined;
@@ -14,12 +15,15 @@ export default function AppFooter({ contactEmail = '' }) {
       if (e.key === 'Escape') setPrivacyOpen(false);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      triggerRef.current?.focus?.();
+    };
   }, [privacyOpen]);
 
   return (
     <>
-      <footer className="site-footer">
+      <footer className={`site-footer ${className}`.trim()}>
         <div className="site-footer__inner">
           <span>&copy; {year} DES Pune University</span>
           <div className="site-footer__links">
@@ -33,15 +37,18 @@ export default function AppFooter({ contactEmail = '' }) {
               <IconExternalLink size={14} />
             </a>
             <button
+              ref={triggerRef}
               type="button"
               className="site-footer__link"
               onClick={() => setPrivacyOpen(true)}
             >
               Privacy policy
             </button>
-            <Link className="site-footer__link" to="/admin/login">
-              Admin login
-            </Link>
+            {!hideAdminLogin && (
+              <Link className="site-footer__link" to="/admin/login">
+                Admin login
+              </Link>
+            )}
           </div>
         </div>
       </footer>
