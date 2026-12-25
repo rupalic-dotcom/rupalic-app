@@ -49,12 +49,26 @@ export const CONFIG = {
       ? { rejectUnauthorized: env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' }
       : false,
 
-  // File storage ('local' | 's3')
-  storageBackend: (env.STORAGE_BACKEND || 'local').toLowerCase(),
+  // File storage ('cloudinary' | 'local' | 's3')
+  storageBackend: (
+    env.STORAGE_BACKEND ||
+    (env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET
+      ? 'cloudinary'
+      : 'local')
+  ).toLowerCase(),
   storageDir:
     env.STORAGE_DIR ||
     env.RAILWAY_VOLUME_MOUNT_PATH ||
     path.resolve(__dirname, '..', '..', 'storage'),
+  cloudinary: {
+    cloudName: (env.CLOUDINARY_CLOUD_NAME || '').trim(),
+    apiKey: (env.CLOUDINARY_API_KEY || '').trim(),
+    apiSecret: (env.CLOUDINARY_API_SECRET || '').trim(),
+    signedUrlTtlSec: Math.min(3600, Math.max(30, Number(env.CLOUDINARY_SIGNED_URL_TTL_SEC || 300))),
+    uploadConcurrency: Math.min(10, Math.max(1, Number(env.CLOUDINARY_UPLOAD_CONCURRENCY || 4))),
+    timeoutMs: Math.min(180000, Math.max(5000, Number(env.CLOUDINARY_TIMEOUT_MS || 60000))),
+    maxRetries: Math.min(5, Math.max(0, Number(env.CLOUDINARY_MAX_RETRIES || 2))),
+  },
   s3: {
     bucket: env.S3_BUCKET || '',
     region: env.S3_REGION || 'auto',
@@ -120,8 +134,22 @@ export function validateEnv({ requireDatabase = true } = {}) {
     errors.push('DATA_KEY must be exactly 64 hexadecimal characters (32 bytes).');
   }
 
-  if (!['local', 's3'].includes(CONFIG.storageBackend)) {
-    errors.push(`STORAGE_BACKEND must be "local" or "s3" (got "${CONFIG.storageBackend}").`);
+  if (!['cloudinary', 'local', 's3'].includes(CONFIG.storageBackend)) {
+    errors.push(
+      `STORAGE_BACKEND must be "cloudinary", "local", or "s3" (got "${CONFIG.storageBackend}").`
+    );
+  }
+
+  if (CONFIG.storageBackend === 'cloudinary') {
+    if (!CONFIG.cloudinary.cloudName) {
+      errors.push('CLOUDINARY_CLOUD_NAME is required when STORAGE_BACKEND=cloudinary.');
+    }
+    if (!CONFIG.cloudinary.apiKey) {
+      errors.push('CLOUDINARY_API_KEY is required when STORAGE_BACKEND=cloudinary.');
+    }
+    if (!CONFIG.cloudinary.apiSecret) {
+      errors.push('CLOUDINARY_API_SECRET is required when STORAGE_BACKEND=cloudinary.');
+    }
   }
 
   if (CONFIG.storageBackend === 's3' && !CONFIG.s3.bucket) {

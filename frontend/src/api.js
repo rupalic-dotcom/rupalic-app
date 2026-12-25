@@ -104,8 +104,94 @@ async function fetchProtectedFile(path, { admin, filename, openInTab = false, th
   }
 }
 
+/**
+ * Resolve a short-lived signed URL for Cloudinary-hosted assets and open/download directly.
+ * Falls back cleanly to authenticated backend streaming for legacy local files.
+ */
+async function openOrDownloadViaSignedUrl(
+  basePath,
+  { admin, filename, openInTab = false, throwOnError = false }
+) {
+  const disposition = openInTab ? 'inline' : 'attachment';
+  const [pathname, existingQuery] = basePath.split('?');
+  const urlEndpoint = `${pathname}/url?disposition=${disposition}`;
+  const fallbackPath = existingQuery
+    ? `${pathname}?${existingQuery}`
+    : `${pathname}${disposition === 'inline' ? '?disposition=inline' : ''}`;
+
+  try {
+    const meta = await api(urlEndpoint);
+    if (meta?.url) {
+      if (openInTab) {
+        const win = window.open(meta.url, '_blank', 'noopener,noreferrer');
+        if (!win) {
+          const a = document.createElement('a');
+          a.href = meta.url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+      } else {
+        const a = document.createElement('a');
+        a.href = meta.url;
+        a.download = filename || meta.filename || 'download';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      return;
+    }
+    await fetchProtectedFile(meta?.proxyPath || fallbackPath, {
+      admin,
+      filename,
+      openInTab,
+      throwOnError,
+    });
+  } catch (err) {
+    if (err?.status === 404 || err?.status === 401 || err?.status === 403) {
+      throw err;
+    }
+    await fetchProtectedFile(fallbackPath, {
+      admin,
+      filename,
+      openInTab,
+      throwOnError,
+    });
+  }
+}
+
+export async function fetchProtectedBlob(path, { admin = true } = {}) {
+  const headers = {};
+  const t = admin ? getToken() : getCand().token;
+  if (t) headers.authorization = 'Bearer ' + t;
+  const r = await fetch('/api' + path, { headers });
+  if (r.status === 401) {
+    handleUnauthorized(path, admin);
+    throw new Error('Your session has expired. Please sign in again.');
+  }
+  if (!r.ok) {
+    let msg = `Preview failed (${r.status})`;
+    try {
+      const data = await r.json();
+      msg = data?.error || msg;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new Error(msg);
+  }
+  return r.blob();
+}
+
 export const openAdminFile = (path, filename) =>
   fetchProtectedFile(path, { admin: true, filename, openInTab: true }).catch((e) => alert(e.message));
+
+export const openAdminDocument = (path, filename) =>
+  openOrDownloadViaSignedUrl(path, { admin: true, filename, openInTab: true }).catch((e) =>
+    alert(e.message)
+  );
 
 export const downloadAdminFile = (path, filename, opts = {}) => {
   const promise = fetchProtectedFile(path, {
@@ -117,5 +203,31 @@ export const downloadAdminFile = (path, filename, opts = {}) => {
   return opts.throwOnError ? promise : promise.catch((e) => alert(e.message));
 };
 
+export const downloadAdminDocument = (path, filename, opts = {}) => {
+  const promise = openOrDownloadViaSignedUrl(path, {
+    admin: true,
+    filename,
+    openInTab: false,
+    throwOnError: !!opts.throwOnError,
+  });
+  return opts.throwOnError ? promise : promise.catch((e) => alert(e.message));
+};
+
+export const replaceAdminDocument = (docId, file) => {
+  const form = new FormData();
+  form.append('file', file);
+  return api(`/admin/documents/${docId}`, { method: 'PUT', form });
+};
+
+export const deleteAdminDocument = (docId) =>
+  api(`/admin/documents/${docId}`, { method: 'DELETE' });
+
 export const openCandidateFile = (path, filename) =>
-  fetchProtectedFile(path, { admin: false, filename, openInTab: true }).catch((e) => alert(e.message));
+  openOrDownloadViaSignedUrl(path, { admin: false, filename, openInTab: true }).catch((e) =>
+    alert(e.message)
+  );
+
+export const downloadCandidateFile = (path, filename) =>
+  openOrDownloadViaSignedUrl(path, { admin: false, filename, openInTab: false }).catch((e) =>
+    alert(e.message)
+  );

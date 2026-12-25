@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { api, openCandidateFile, getCand, setCand } from './api.js';
+import { api, downloadCandidateFile, openCandidateFile, getCand, setCand } from './api.js';
 import AuthLayout from './components/AuthLayout.jsx';
 import {
   ApplicationCard,
@@ -234,6 +234,61 @@ function CandidateLogin({ onDone }) {
   );
 }
 
+function CandidateDocumentsButton({ appId }) {
+  const [open, setOpen] = useState(false);
+  const [docs, setDocs] = useState(null);
+  const [err, setErr] = useState('');
+
+  const toggle = async () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    setOpen(true);
+    if (docs !== null) return;
+    setErr('');
+    try {
+      const list = await api(`/me/applications/${appId}/documents`);
+      setDocs(Array.isArray(list) ? list : []);
+    } catch (e) {
+      setErr(e.message || 'Could not load documents.');
+    }
+  };
+
+  return (
+    <div style={{ width: '100%' }}>
+      <button type="button" className="btn btn--ghost btn--sm" onClick={toggle}>
+        <IconFile size={14} />
+        <span>{open ? 'Hide documents' : 'My documents'}</span>
+      </button>
+      {open && (
+        <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {err && <span className="field__error">{err}</span>}
+          {!err && docs === null && <span className="muted text-sm">Loading documents…</span>}
+          {!err && docs !== null && docs.length === 0 && (
+            <span className="muted text-sm">No documents attached.</span>
+          )}
+          {docs?.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={() =>
+                downloadCandidateFile(`/me/applications/${appId}/documents/${d.id}`, d.filename)
+              }
+            >
+              <IconDownload size={13} />
+              <span>
+                {d.doc_type} ({Math.max(1, Math.round(d.size / 1024))} KB)
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Dashboard({ email, onSignOut }) {
   const [apps, setApps] = useState(null);
   const [draft, setDraft] = useState(null);
@@ -383,18 +438,21 @@ function Dashboard({ email, onSignOut }) {
                   })}`,
                 ]}
                 actions={
-                  <SecondaryButton
-                    small
-                    onClick={() =>
-                      openCandidateFile(
-                        `/me/applications/${a.id}/form.pdf`,
-                        `${a.appNo.replaceAll('/', '-')}.pdf`
-                      )
-                    }
-                  >
-                    <IconDownload size={15} />
-                    <span>Download application (PDF)</span>
-                  </SecondaryButton>
+                  <>
+                    <SecondaryButton
+                      small
+                      onClick={() =>
+                        openCandidateFile(
+                          `/me/applications/${a.id}/form.pdf`,
+                          `${a.appNo.replaceAll('/', '-')}.pdf`
+                        )
+                      }
+                    >
+                      <IconDownload size={15} />
+                      <span>Download application (PDF)</span>
+                    </SecondaryButton>
+                    <CandidateDocumentsButton appId={a.id} />
+                  </>
                 }
               />
             ))}

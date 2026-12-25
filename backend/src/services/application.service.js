@@ -5,7 +5,13 @@ import { getOne, query, withTransaction } from '../db/pool.js';
 import { getConfig } from './formConfig.service.js';
 import { checkEligibility, normalizeApplication } from './eligibility.service.js';
 import { encrypt, randomToken } from './crypto.service.js';
-import { deleteObject, putBuffer, putFile } from './storage.service.js';
+import {
+  deleteDocumentAsset,
+  enqueueAssetCleanup,
+  getActiveStorageBackend,
+  uploadDocumentAsset,
+  uploadMultipleDocumentAssets,
+} from './storage.service.js';
 import { applicationPdf } from './pdf.service.js';
 import { sendEmail } from './notify.service.js';
 import { logAudit } from './audit.service.js';
@@ -19,6 +25,73 @@ export class HttpError extends Error {
     this.errors = extra.errors || [message];
     this.errorSteps = extra.errorSteps;
   }
+}
+
+function extForMime(mime) {
+  if (mime === 'application/pdf') return '.pdf';
+  if (mime === 'image/png') return '.png';
+  return '.jpg';
+}
+
+function flattenUploadedDocs(uploaded) {
+  const items = [];
+  for (const [docType, list] of Object.entries(uploaded)) {
+    for (let i = 0; i < list.length; i += 1) {
+      const f = list[i];
+      const mime = f.detectedMime || f.mimetype;
+      items.push({
+        docType,
+        index: i,
+        file: f,
+        mime,
+        ext: extForMime(mime),
+        originalFilename: path.basename(f.originalname || `${docType}-${i + 1}${extForMime(mime)}`),
+        size: Number(f.size) || 0,
+      });
+    }
+  }
+  return items;
+}
+
+async function cleanupAssetsSafely(assets) {
+  await Promise.allSettled(
+    assets.map(async (asset) => {
+      try {
+        await deleteDocumentAsset(asset);
+      } catch (err) {
+        await enqueueAssetCleanup(asset, err.message);
+      }
+    })
+  );
+}
+
+async function insertDocumentRow(client, applicationId, item, asset) {
+  await query(
+    `INSERT INTO documents(
+       application_id, doc_type, filename, storage_key, mime, size,
+       storage_provider, cloudinary_asset_id, cloudinary_public_id,
+       resource_type, delivery_type, file_format, folder, asset_version, etag, uploaded_at
+     ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::timestamptz)`,
+    [
+      applicationId,
+      item.docType,
+      asset.originalFilename,
+      asset.storageKey,
+      asset.mime,
+      asset.size,
+      asset.provider,
+      asset.assetId,
+      asset.publicId,
+      asset.resourceType,
+      asset.deliveryType,
+      asset.format,
+      asset.folder,
+      asset.version,
+      asset.etag,
+      asset.uploadedAt,
+    ],
+    client
+  );
 }
 
 export async function submitApplication({ rawPayload, verifiedEmail, files, ip }) {
@@ -66,11 +139,52 @@ export async function submitApplication({ rawPayload, verifiedEmail, files, ip }
   const elig = checkEligibility(storedData, cfg.depts);
   const year = new Date().getFullYear();
 
-  // Read photo bytes while staged in tmp so PDF generation works for both local & S3 storage
+  // Read photo bytes while staged in tmp so PDF generation works for Cloudinary, S3, & local storage
   const photoTemp = uploaded.photo?.[0]?.path;
   const photoBuffer = photoTemp ? await fsp.readFile(photoTemp).catch(() => null) : null;
 
-  const writtenKeys = [];
+  // Fast duplicate pre-check before uploading files to cloud storage
+  const preDupPan = await getOne('SELECT id FROM applications WHERE dedupe_key = $1', [dedupeKey]);
+  if (preDupPan) {
+    throw new HttpError(
+      409,
+      'An application with this PAN already exists for the same post and department.'
+    );
+  }
+  const preDupEmail = await getOne(
+    `SELECT id FROM applications
+     WHERE email = $1 AND school = $2 AND department = $3 AND specialization = $4 AND post = $5`,
+    [verifiedEmail, a.school, a.department, specialization, a.post]
+  );
+  if (preDupEmail) {
+    throw new HttpError(
+      409,
+      'You have already applied for this post and department with this email address.'
+    );
+  }
+
+  const provider = getActiveStorageBackend();
+  const docItems = flattenUploadedDocs(uploaded);
+  const writtenAssets = [];
+
+  // For Cloudinary, upload all user documents BEFORE opening the DB transaction so no
+  // Postgres connection/lock is held during network transfers.
+  let preUploadedAssets = null;
+  if (provider === 'cloudinary') {
+    preUploadedAssets = await uploadMultipleDocumentAssets(
+      docItems.map((item) => ({
+        filePath: item.file.path,
+        docType: item.docType,
+        originalFilename: item.originalFilename,
+        mime: item.mime,
+        size: item.size,
+        deliveryType: 'authenticated',
+        provider: 'cloudinary',
+      }))
+    );
+    writtenAssets.push(...preUploadedAssets);
+  }
+
   let result;
   try {
     result = await withTransaction(async (client) => {
@@ -125,26 +239,26 @@ export async function submitApplication({ rawPayload, verifiedEmail, files, ip }
       const appNo = `DESPU/FR/${year}/${String(id).padStart(4, '0')}`;
       await query('UPDATE applications SET app_no = $1 WHERE id = $2', [appNo, id], client);
 
-      // Persist uploaded documents
-      for (const [docType, list] of Object.entries(uploaded)) {
-        for (let i = 0; i < list.length; i += 1) {
-          const f = list[i];
-          const ext =
-            f.detectedMime === 'application/pdf'
-              ? '.pdf'
-              : f.detectedMime === 'image/png'
-                ? '.png'
-                : '.jpg';
-          const mime = f.detectedMime || f.mimetype;
-          const storageKey = `uploads/${id}/${docType}-${i + 1}${ext}`;
-          await putFile(storageKey, f.path, mime);
-          writtenKeys.push(storageKey);
-          await query(
-            `INSERT INTO documents(application_id, doc_type, filename, storage_key, mime, size)
-             VALUES($1, $2, $3, $4, $5, $6)`,
-            [id, docType, path.basename(f.originalname || storageKey), storageKey, mime, f.size],
-            client
-          );
+      // Persist document metadata (and upload for local/S3 providers which key by application ID)
+      if (preUploadedAssets) {
+        for (let i = 0; i < docItems.length; i += 1) {
+          await insertDocumentRow(client, id, docItems[i], preUploadedAssets[i]);
+        }
+      } else {
+        for (const item of docItems) {
+          const localKey = `uploads/${id}/${item.docType}-${item.index + 1}${item.ext}`;
+          const asset = await uploadDocumentAsset({
+            filePath: item.file.path,
+            docType: item.docType,
+            originalFilename: item.originalFilename,
+            mime: item.mime,
+            size: item.size,
+            localKey,
+            deliveryType: 'authenticated',
+            provider,
+          });
+          writtenAssets.push(asset);
+          await insertDocumentRow(client, id, item, asset);
         }
       }
 
@@ -159,10 +273,47 @@ export async function submitApplication({ rawPayload, verifiedEmail, files, ip }
         photoBuffer,
         cfg
       );
-      const pdfKey = `pdf/${appNo.replaceAll('/', '-')}.pdf`;
-      await putBuffer(pdfKey, pdfBuffer, 'application/pdf');
-      writtenKeys.push(pdfKey);
-      await query('UPDATE applications SET pdf_key = $1 WHERE id = $2', [pdfKey, id], client);
+      const pdfFilename = `${appNo.replaceAll('/', '-')}.pdf`;
+      const pdfAsset = await uploadDocumentAsset({
+        buffer: pdfBuffer,
+        docType: 'application_pdf',
+        originalFilename: pdfFilename,
+        mime: 'application/pdf',
+        size: pdfBuffer.length,
+        localKey: `pdf/${pdfFilename}`,
+        deliveryType: 'authenticated',
+        provider,
+      });
+      writtenAssets.push(pdfAsset);
+
+      await query(
+        `UPDATE applications
+         SET pdf_key = $1,
+             pdf_storage_provider = $2,
+             pdf_cloudinary_asset_id = $3,
+             pdf_cloudinary_public_id = $4,
+             pdf_resource_type = $5,
+             pdf_delivery_type = $6,
+             pdf_file_format = $7,
+             pdf_size = $8,
+             pdf_asset_version = $9,
+             pdf_uploaded_at = $10::timestamptz
+         WHERE id = $11`,
+        [
+          pdfAsset.storageKey,
+          pdfAsset.provider,
+          pdfAsset.assetId,
+          pdfAsset.publicId,
+          pdfAsset.resourceType,
+          pdfAsset.deliveryType,
+          pdfAsset.format,
+          pdfAsset.size,
+          pdfAsset.version,
+          pdfAsset.uploadedAt,
+          id,
+        ],
+        client
+      );
 
       // Clear candidate draft atomically
       await query('DELETE FROM drafts WHERE email = $1', [verifiedEmail], client);
@@ -175,7 +326,7 @@ export async function submitApplication({ rawPayload, verifiedEmail, files, ip }
           targetType: 'application',
           targetId: id,
           ip,
-          meta: { appNo, school: a.school, department: a.department, post: a.post },
+          meta: { appNo, school: a.school, department: a.department, post: a.post, storage: provider },
         },
         client
       );
@@ -183,8 +334,8 @@ export async function submitApplication({ rawPayload, verifiedEmail, files, ip }
       return { id, appNo, pdfBuffer };
     });
   } catch (err) {
-    // Clean up any objects already written during a rolled-back transaction
-    await Promise.all(writtenKeys.map((k) => deleteObject(k)));
+    // Clean up any objects already uploaded during a rolled-back transaction (with durable retry fallback)
+    await cleanupAssetsSafely(writtenAssets);
 
     // Translate PostgreSQL unique violation (concurrent duplicate submission)
     if (err?.code === '23505') {
