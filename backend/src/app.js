@@ -94,7 +94,7 @@ export function createApp() {
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   // Serve built React SPA in production
-  const dist = path.resolve(__dirname, '..', '..', 'client', 'dist');
+  const dist = path.resolve(__dirname, '..', '..', 'frontend', 'dist');
   if (fs.existsSync(dist)) {
     app.use(express.static(dist));
     app.get(/^\/(?!api).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));

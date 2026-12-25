@@ -1,5 +1,5 @@
 node_modules
-server/storage
-client/dist
+backend/storage
+frontend/dist
 .env
 env
