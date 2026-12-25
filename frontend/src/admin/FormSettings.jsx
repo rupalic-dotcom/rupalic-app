@@ -760,7 +760,15 @@ export default function FormSettings() {
                 <select
                   className="select"
                   value={nd.school}
-                  onChange={(e) => setNd({ ...nd, school: e.target.value })}
+                  onChange={(e) => {
+                    const nextSchool = e.target.value;
+                    const ugcOnly = ['SSM', 'SHSS', 'SDA'].includes(nextSchool);
+                    setNd({
+                      ...nd,
+                      school: nextSchool,
+                      track: ugcOnly ? 'general' : nd.track,
+                    });
+                  }}
                 >
                   <option value="">— select —</option>
                   {data.schools.map((s) => (
@@ -783,12 +791,18 @@ export default function FormSettings() {
                 <label className="field__label">Eligibility rules to apply</label>
                 <select
                   className="select"
-                  value={nd.track}
+                  value={['SSM', 'SHSS', 'SDA'].includes(nd.school) ? 'general' : nd.track}
+                  disabled={['SSM', 'SHSS', 'SDA'].includes(nd.school)}
                   onChange={(e) => setNd({ ...nd, track: e.target.value })}
                 >
-                  <option value="general">General (Master&apos;s ≥55% + NET/SET or Ph.D.)</option>
-                  <option value="engineering">Engineering (M.E./M.Tech. mandatory)</option>
+                  <option value="general">UGC Rules only (Science / Humanities / Design &amp; Art)</option>
+                  <option value="engineering">Engineering (AICTE Norms 2019)</option>
                 </select>
+                {['SSM', 'SHSS', 'SDA'].includes(nd.school) && (
+                  <span className="field__hint">
+                    This school uses UGC Regulations 2018 only.
+                  </span>
+                )}
               </div>
               <div className="field">
                 <label className="field__label">Specializations (optional, comma separated)</label>

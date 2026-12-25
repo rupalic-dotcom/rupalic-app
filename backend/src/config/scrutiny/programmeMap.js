@@ -119,31 +119,17 @@ const PROGRAMME_ENTRIES = {
   'SHSS|psychology': ugcOnly('science_humanities', 'implemented'),
   'SHSS|economics': ugcOnly('science_humanities', 'implemented'),
   'SHSS|public policy': ugcOnly('science_humanities', 'implemented'),
-  'SDA|design': aicteOnly(
+  'SDA|design': ugcOnly(
     'design',
-    'evidence_dependent',
-    'AICTE 2019 §5.1 Design (supplemental equivalence proof required)',
-    'Design programme follows AICTE 2019 §5.1 Design provisions; specialized degree equivalence/portfolio verification is flagged for review.'
+    'implemented',
+    'UGC 2018 §§3.3–3.11, 4.1 I–III',
+    'Governed solely by UGC Regulations 2018 direct recruitment standards (UGC only for School of Design and Art).'
   ),
   'SDA|film making': ugcOnly(
     'arts_media',
-    'evidence_dependent',
-    'UGC 2018 discipline-specific Visual/Performing Arts & media review',
-    'Mapped to UGC norms; specialized film/media professional-degree equivalence requires manual verification.'
-  ),
-  'SEIY|sanskrit': ugcOnly('science_humanities', 'implemented'),
-  'SEIY|german': ugcOnly('science_humanities', 'implemented'),
-  'SEIY|iks': ugcOnly(
-    'science_humanities',
-    'evidence_dependent',
-    'UGC 2018 allied-discipline review',
-    'IKS mapped to UGC norms; allied master’s/doctoral discipline relevance requires manual verification.'
-  ),
-  'SEIY|yoga': ugcOnly(
-    'science_humanities',
-    'evidence_dependent',
-    'UGC 2018 dedicated Yoga discipline provisions',
-    'Yoga mapped to UGC norms; dedicated discipline qualification equivalence requires manual verification.'
+    'implemented',
+    'UGC 2018 §§3.3–3.11, 4.1 I–III',
+    'Governed solely by UGC Regulations 2018 direct recruitment standards (UGC only for School of Design and Art).'
   ),
 };
 

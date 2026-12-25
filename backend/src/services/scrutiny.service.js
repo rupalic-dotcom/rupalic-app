@@ -15,6 +15,7 @@ import {
 } from './scrutinyEvaluator.service.js';
 import {
   buildComparison,
+  buildReasonSummary,
   explainWorkbookOnlyReasons,
   sanitizeStoredCriteria,
 } from './scrutinyExplanation.service.js';
@@ -44,6 +45,12 @@ function emptyFailureCategories() {
     [FAILURE_CATEGORY.NO_FAILURE]: 0,
     [FAILURE_CATEGORY.PENDING_REVIEW]: 0,
   };
+}
+
+const REMOVED_SCHOOL_KEYS = new Set(['seiy', 'school of education, iks and yoga', 'education, iks and yoga']);
+
+function isRemovedSchool(rawSchool) {
+  return REMOVED_SCHOOL_KEYS.has(normText(rawSchool));
 }
 
 function isScopeCompatible(wbRow, dbRow) {
@@ -165,6 +172,42 @@ export async function runScrutinyBatch({
       reasons: wbRow.workbook.reasons,
       reasonExplanations: explainWorkbookOnlyReasons(wbRow.workbook.reasons),
     };
+
+    if (isRemovedSchool(wbRow.school)) {
+      reviewFlags.add('SCHOOL_REMOVED');
+      importWarnings.push('School of Education, IKS and Yoga (SEIY) has been removed from recruitment.');
+      unavailable += 1;
+      needsReview += 1;
+      outputRows.push({
+        rowNumber: wbRow.rowNumber,
+        appNo: wbRow.appNo || '',
+        name: wbRow.workbookName || '',
+        school: wbRow.school || '',
+        department: wbRow.department || '',
+        specialization: wbRow.specialization || '',
+        post: wbRow.post || '',
+        match: 'removed',
+        appDetailId: null,
+        workbook: wbPayload,
+        stored: null,
+        preview: null,
+        comparison: {
+          status: 'unavailable',
+          statusVsWorkbook: 'unavailable',
+          statusVsStored: 'unavailable',
+          reasons: 'unavailable',
+          hasDiscrepancy: false,
+          newlyIdentifiedKeys: [],
+          resolvedKeys: [],
+          inapplicableHistorical: [],
+          unverifiedWorkbookLabels: [],
+          suppressedScoreReasons: [],
+        },
+        reviewFlags: [...reviewFlags],
+        importWarnings,
+      });
+      continue;
+    }
 
     if (cannotLookup) {
       unavailable += 1;
@@ -338,10 +381,11 @@ export async function runScrutinyBatch({
     frameworkCounts.AICTE[preview.frameworks.AICTE.status] += 1;
 
     if (preview.coverageStatus === 'unresolved') reviewFlags.add('UNMAPPED_PROGRAMME');
-    if (preview.coverageStatus === 'evidence_dependent') reviewFlags.add('EVIDENCE_DEPENDENT_PROGRAMME');
     if (preview.combinationReview) reviewFlags.add('COMBINATION_POLICY_REVIEW');
     if (preview.status === 'Manual Review') reviewFlags.add('MANUAL_REVIEW_REQUIRED');
     if (!hasFailedCriteriaColumn) reviewFlags.add('WORKBOOK_REASONS_ABSENT');
+
+    preview.reasonSummary = buildReasonSummary(preview);
 
     const comparison = buildComparison({
       workbook: wbPayload,
@@ -460,9 +504,9 @@ export async function runSingleApplicationScrutiny({
 
   const reviewFlags = [];
   if (preview.coverageStatus === 'unresolved') reviewFlags.push('UNMAPPED_PROGRAMME');
-  if (preview.coverageStatus === 'evidence_dependent') reviewFlags.push('EVIDENCE_DEPENDENT_PROGRAMME');
   if (preview.combinationReview) reviewFlags.push('COMBINATION_POLICY_REVIEW');
   if (preview.status === 'Manual Review') reviewFlags.push('MANUAL_REVIEW_REQUIRED');
+  preview.reasonSummary = buildReasonSummary(preview);
 
   const comparison = buildComparison({
     workbook: null,

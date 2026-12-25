@@ -371,9 +371,14 @@ export function summaryPdf(app, cfg) {
           86,
           { width: 375 }
         );
-      const col = el.status === 'Eligible' ? '#1a7f37' : el.status === 'Review' ? '#b7791f' : '#c0392b';
-      doc.roundedRect(doc.page.width - 36 - 100, 68, 100, 26, 4).fill(col);
-      doc.fillColor('#fff').font('Body-Bold').fontSize(10.5).text(el.status.toUpperCase(), doc.page.width - 136, 76, { width: 100, align: 'center' });
+      const col =
+        el.status === 'Eligible'
+          ? '#1a7f37'
+          : el.status === 'Review' || el.status === 'Manual Review'
+            ? '#b7791f'
+            : '#c0392b';
+      doc.roundedRect(doc.page.width - 36 - 110, 68, 110, 26, 4).fill(col);
+      doc.fillColor('#fff').font('Body-Bold').fontSize(9.5).text(el.status.toUpperCase(), doc.page.width - 146, 76, { width: 110, align: 'center' });
       doc.fillColor('#000');
       doc.y = 104;
 
@@ -395,7 +400,12 @@ export function summaryPdf(app, cfg) {
         doc,
         ['Criterion', 'Required', 'Candidate', 'Result'],
         el.criteria.map((c) => [
-          truncate(c.label + (c.required ? '' : ' *'), 90),
+          truncate(
+            c.label +
+              (c.required ? '' : ' *') +
+              (c.pass === null && c.missingProof ? ` — Verify: ${c.missingProof}` : ''),
+            120
+          ),
           truncate(c.needed, 30),
           truncate(c.actual, 35),
           c.pass === true ? 'PASS' : c.pass === false ? (c.required ? 'FAIL' : 'No') : 'REVIEW',

@@ -149,13 +149,18 @@ function buildColumns(cfg) {
     ],
     ['Eligibility', 13, (a) => a.elig_status],
     [
-      'Failed criteria',
-      40,
-      (a) =>
-        (a.elig?.criteria || [])
+      'Failed criteria / Reason',
+      60,
+      (a) => {
+        if (a.elig?.reasonSummary) return a.elig.reasonSummary;
+        return (a.elig?.criteria || [])
           .filter((c) => c.required && c.pass !== true)
-          .map((c) => c.label)
-          .join(' ; '),
+          .map((c) => {
+            const extra = c.missingProof ? ` [Verify / Ask for: ${c.missingProof}]` : '';
+            return `${c.label}${c.explanation ? ` — ${c.explanation}` : ''}${extra}`;
+          })
+          .join(' ; ');
+      },
     ],
   ];
 
@@ -201,7 +206,7 @@ export async function buildWorkbook(rows, cfg) {
         argb:
           a.elig_status === 'Eligible'
             ? 'FF1A7F37'
-            : a.elig_status === 'Review'
+            : a.elig_status === 'Review' || a.elig_status === 'Manual Review'
               ? 'FFB7791F'
               : 'FFC0392B',
       },
@@ -240,6 +245,8 @@ export async function streamMasterExcel(stream, cfg) {
               elig_status, elig, metrics, data, created_at
        FROM applications
        WHERE id > $1
+         AND UPPER(school) <> 'SEIY'
+         AND LOWER(school) <> 'school of education, iks and yoga'
        ORDER BY id ASC
        LIMIT $2`,
       [lastId, EXCEL_BATCH_SIZE]
@@ -256,7 +263,7 @@ export async function streamMasterExcel(stream, cfg) {
           argb:
             a.elig_status === 'Eligible'
               ? 'FF1A7F37'
-              : a.elig_status === 'Review'
+              : a.elig_status === 'Review' || a.elig_status === 'Manual Review'
                 ? 'FFB7791F'
                 : 'FFC0392B',
         },
@@ -279,7 +286,12 @@ let timer = null;
 
 async function writeMasterDisk() {
   const cfg = await getConfig();
-  const rows = await getAll('SELECT * FROM applications ORDER BY id ASC');
+  const rows = await getAll(
+    `SELECT * FROM applications
+     WHERE UPPER(school) <> 'SEIY'
+       AND LOWER(school) <> 'school of education, iks and yoga'
+     ORDER BY id ASC`
+  );
   const wb = await buildWorkbook(rows, cfg);
   const excelDir = path.join(path.resolve(CONFIG.storageDir), 'excel');
   await fsp.mkdir(excelDir, { recursive: true });

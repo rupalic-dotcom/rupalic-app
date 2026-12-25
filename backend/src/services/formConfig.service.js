@@ -2,7 +2,7 @@
 // Stored as JSONB in PostgreSQL `settings` table; every change is also recorded in `form_config_log`.
 import crypto from 'node:crypto';
 import { getOne, query, withTransaction } from '../db/pool.js';
-import { SCHOOLS, allSchools } from '../config/catalog.js';
+import { SCHOOLS, UGC_ONLY_SCHOOL_IDS, allSchools } from '../config/catalog.js';
 
 const F = (path, label, section, prot = false, req = false) => ({
   path,
@@ -117,6 +117,9 @@ let cachedVersion = null;
 function mergeConfig(value) {
   const base = emptyFormConfig();
   if (!value || typeof value !== 'object') return base;
+  const validSchoolIds = new Set(SCHOOLS.map((s) => s.id));
+  const rawAdd = Array.isArray(value.depts?.add) ? value.depts.add : [];
+  const rawHide = Array.isArray(value.depts?.hide) ? value.depts.hide : [];
   return {
     fields: value.fields || {},
     sections: value.sections || {},
@@ -124,8 +127,15 @@ function mergeConfig(value) {
     docs: value.docs || {},
     customDocs: Array.isArray(value.customDocs) ? value.customDocs : [],
     depts: {
-      add: Array.isArray(value.depts?.add) ? value.depts.add : [],
-      hide: Array.isArray(value.depts?.hide) ? value.depts.hide : [],
+      add: rawAdd
+        .filter((d) => d && validSchoolIds.has(d.school))
+        .map((d) =>
+          UGC_ONLY_SCHOOL_IDS.includes(d.school) ? { ...d, track: 'general' } : d
+        ),
+      hide: rawHide.filter((k) => {
+        const sid = String(k || '').split('|')[0];
+        return validSchoolIds.has(sid);
+      }),
     },
   };
 }
@@ -253,7 +263,11 @@ export function sanitizeConfig(input) {
     c.depts.add.push({
       school: d.school,
       name,
-      track: d.track === 'engineering' ? 'engineering' : 'general',
+      // SSM, SHSS, and SDA are strictly UGC-only (general track)
+      track:
+        !UGC_ONLY_SCHOOL_IDS.includes(d.school) && d.track === 'engineering'
+          ? 'engineering'
+          : 'general',
       specializations,
     });
   }

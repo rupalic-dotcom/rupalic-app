@@ -4,6 +4,7 @@ import { getStaff, getToken, setToken } from '../api.js';
 import AppFooter from '../components/AppFooter.jsx';
 import HelpDrawer from '../components/HelpDrawer.jsx';
 import MasterExcelDialog from './MasterExcelDialog.jsx';
+import ConsolidatedReportDialog from './ConsolidatedReportDialog.jsx';
 import {
   IconClipboardCheck,
   IconClose,
@@ -97,6 +98,7 @@ export default function AdminWorkspace({ contactEmail = '', showScrutiny = false
   });
   const [helpOpen, setHelpOpen] = useState(false);
   const [excelOpen, setExcelOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [dirtyGuard, setDirtyGuard] = useState(false);
 
   // In-memory scrutiny preview state (never persisted to localStorage)
@@ -131,6 +133,7 @@ export default function AdminWorkspace({ contactEmail = '', showScrutiny = false
   const closeDrawerBtnRef = useRef(null);
   const bodyWrapRef = useRef(null);
   const excelTriggerRef = useRef(null);
+  const reportTriggerRef = useRef(null);
   const helpTriggerRef = useRef(null);
 
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
@@ -339,6 +342,20 @@ export default function AdminWorkspace({ contactEmail = '', showScrutiny = false
               <div className="admin-ws__group-label">Exports</div>
 
               <button
+                ref={reportTriggerRef}
+                type="button"
+                className="admin-ws__nav-item"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  setReportOpen(true);
+                }}
+              >
+                <IconDownload size={16} />
+                <span>Consolidated Report</span>
+              </button>
+
+              <button
                 ref={excelTriggerRef}
                 type="button"
                 className="admin-ws__nav-item"
@@ -436,6 +453,13 @@ export default function AdminWorkspace({ contactEmail = '', showScrutiny = false
           open={excelOpen}
           onClose={() => setExcelOpen(false)}
           returnFocusRef={excelTriggerRef}
+          fallbackFocusRef={menuBtnRef}
+        />
+
+        <ConsolidatedReportDialog
+          open={reportOpen}
+          onClose={() => setReportOpen(false)}
+          returnFocusRef={reportTriggerRef}
           fallbackFocusRef={menuBtnRef}
         />
       </div>

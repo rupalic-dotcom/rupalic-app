@@ -1,5 +1,7 @@
 import { RULES } from '../config/eligibilityRules.js';
-import { PG_DEGREES, findDept } from '../config/catalog.js';
+import { findDept } from '../config/catalog.js';
+import { evaluateScrutiny } from './scrutinyEvaluator.service.js';
+import { buildReasonSummary } from './scrutinyExplanation.service.js';
 
 const DAY = 86400000;
 const r1 = (n) => Math.round(n * 10) / 10;
@@ -132,140 +134,74 @@ export function computeMetrics(rawApp, now = new Date()) {
   };
 }
 
-const crit = (key, label, pass, actual, needed, required = true) => ({
-  key,
-  label,
-  pass,
-  actual,
-  needed,
-  required,
-});
-
 export function checkEligibility(rawApp, deptCfg = { add: [], hide: [] }, now = new Date()) {
   const a = normalizeApplication(rawApp);
   const m = computeMetrics(a, now);
   const { dept } = findDept(a.school, a.department, deptCfg);
-  const track = dept?.track || 'general';
-  const edu = a.education;
-  const phdAwarded = edu.phd?.status === 'Awarded';
-  const c = [];
-  const post = a.post;
+  const cutoffDate = (now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date())
+    .toISOString()
+    .slice(0, 10);
 
-  if (post === 'Assistant Professor') {
-    if (track === 'engineering') {
-      const R = RULES[post].engineering;
-      const deg = edu.pg?.degree;
-      const known = PG_DEGREES.includes(deg);
-      c.push(
-        crit(
-          'pg',
-          "Master's degree in Engineering (M.E. / M.Tech.)",
-          R.pgDegrees.includes(deg) ? true : deg === 'Other' || !known ? null : false,
-          deg || '—',
-          'M.E. / M.Tech.'
-        )
-      );
-      if (R.minPgPercent) {
-        c.push(
-          crit(
-            'pgPct',
-            `PG marks ≥ ${R.minPgPercent}%`,
-            num(edu.pg?.percentage) >= R.minPgPercent,
-            `${edu.pg?.percentage || 0}%`,
-            `${R.minPgPercent}%`
-          )
-        );
-      }
-      c.push(crit('phd', 'Ph.D. (preferred, not mandatory)', phdAwarded, edu.phd?.status || 'None', 'Preferred', false));
-    } else {
-      const R = RULES[post].general;
-      c.push(
-        crit(
-          'pgPct',
-          `Master's degree with ≥ ${R.minPgPercent}% marks`,
-          num(edu.pg?.percentage) >= R.minPgPercent,
-          `${edu.pg?.percentage || 0}%`,
-          `${R.minPgPercent}%`
-        )
-      );
-      const net = ['NET', 'SET', 'SLET'].includes(edu.netSet?.status);
-      c.push(
-        crit(
-          'netPhd',
-          'NET / SET / SLET qualified, or Ph.D. awarded',
-          net || phdAwarded,
-          `${net ? edu.netSet.status : 'No NET/SET'}${phdAwarded ? ' + PhD' : ''}`,
-          'NET/SET or PhD'
-        )
-      );
-    }
-  } else if (post === 'Associate Professor') {
-    const R = RULES[post];
-    c.push(crit('phd', 'Ph.D. awarded', phdAwarded, edu.phd?.status || 'None', 'Awarded'));
-    c.push(
-      crit(
-        'postPhd',
-        `≥ ${R.minPostPhdYears} years experience after Ph.D. (recognized institutions)`,
-        m.postPhdYears >= R.minPostPhdYears,
-        `${m.postPhdYears} yrs`,
-        `${R.minPostPhdYears} yrs`
-      )
-    );
-    c.push(
-      crit(
-        'pubs',
-        `≥ ${R.minPubs} Scopus / Web of Science / UGC CARE journal papers`,
-        m.qualifyingJournals >= R.minPubs,
-        m.qualifyingJournals,
-        R.minPubs
-      )
-    );
-    c.push(
-      crit(
-        'exp',
-        `≥ ${R.minExpYears} years teaching/research in University, College or accredited research institution`,
-        m.academicYears >= R.minExpYears,
-        `${m.academicYears} yrs`,
-        `${R.minExpYears} yrs`
-      )
-    );
-  } else if (post === 'Professor') {
-    const R = RULES[post];
-    c.push(crit('phd', 'Ph.D. awarded', phdAwarded, edu.phd?.status || 'None', 'Awarded'));
-    c.push(
-      crit(
-        'exp',
-        `≥ ${R.minExpYears} years teaching/research experience`,
-        m.academicYears >= R.minExpYears,
-        `${m.academicYears} yrs`,
-        `${R.minExpYears} yrs`
-      )
-    );
-    c.push(
-      crit(
-        'assoc',
-        `≥ ${R.minAssocProfYears} years as Associate Professor (included above)`,
-        m.assocProfYears >= R.minAssocProfYears,
-        `${m.assocProfYears} yrs`,
-        `${R.minAssocProfYears} yrs`
-      )
-    );
-    c.push(
-      crit(
-        'pubs',
-        `≥ ${R.minPubs} publications in peer-reviewed / UGC-listed / Scopus / WoS journals`,
-        m.qualifyingJournals >= R.minPubs,
-        m.qualifyingJournals,
-        R.minPubs
-      )
-    );
+  // Unified rule engine: submission-time checks match Application Scrutiny and Consolidated Report exactly.
+  const preview = evaluateScrutiny(a, {
+    cutoffDate,
+    school: a.school,
+    department: a.department,
+    post: a.post,
+    deptCfg,
+  });
+
+  const applicableFws = ['UGC', 'AICTE']
+    .map((k) => ({ key: k, fw: preview.frameworks[k] }))
+    .filter(({ fw }) => fw && fw.scope !== 'NOT_APPLICABLE');
+
+  let criteria = applicableFws.flatMap(({ fw }) => fw.criteria || []);
+  if (!criteria.length && preview.coverageStatus === 'unresolved') {
+    criteria = [
+      {
+        key: 'programme.mapping',
+        framework: 'SYSTEM',
+        route: '',
+        source: 'Programme mapping table',
+        label: 'Programme regulatory mapping (UGC / AICTE)',
+        actual: 'Unmapped',
+        needed: 'UGC or AICTE mapping',
+        units: '',
+        evidenceOrigin: 'school / department',
+        pass: null,
+        required: true,
+        shortfall: null,
+        explanation:
+          preview.frameworks.UGC.explanation ||
+          `Department "${a.department || '—'}" under "${a.school || '—'}" is not mapped to UGC or AICTE rules.`,
+        missingProof:
+          'Confirm whether UGC Regulations 2018 or AICTE Norms 2019 apply to this department and add it to the programme mapping.',
+      },
+    ];
   }
 
-  const req = c.filter((x) => x.required);
-  const status = req.some((x) => x.pass === false)
-    ? 'Not Eligible'
-    : req.some((x) => x.pass === null)
-      ? 'Review'
-      : 'Eligible';
-  return { status, track, criteria: c, metrics: m };
+  let track = dept?.track || 'general';
+  if (preview.coverageStatus === 'unresolved') {
+    track = 'unmapped';
+  } else if (preview.combinationPolicy === 'SINGLE_UGC') {
+    track = 'ugc';
+  } else if (preview.combinationPolicy === 'SINGLE_AICTE') {
+    track = preview.programmeType === 'engineering' ? 'engineering' : preview.programmeType || 'aicte';
+  }
+
+  return {
+    status: preview.status, // 'Eligible' | 'Not Eligible' | 'Manual Review'
+    track,
+    programmeType: preview.programmeType,
+    combinationPolicy: preview.combinationPolicy,
+    failureCategory: preview.failureCategory,
+    categoryLabel: preview.categoryLabel,
+    policyId: preview.policyId,
+    ruleIdentifier: preview.ruleIdentifier,
+    cutoffDate: preview.cutoffDate,
+    frameworks: preview.frameworks,
+    reasonSummary: buildReasonSummary(preview),
+    criteria,
+    metrics: m,
+  };
 }

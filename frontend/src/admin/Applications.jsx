@@ -169,9 +169,9 @@ function AdminApplications({ base }) {
         </div>
         <div className="stat-card">
           <div className="stat-card__value" style={{ color: 'var(--warning)' }}>
-            {stats ? count(null, 'Review') : '—'}
+            {stats ? count(null, 'Review') + count(null, 'Manual Review') : '—'}
           </div>
-          <span className="stat-card__label">Needs review</span>
+          <span className="stat-card__label">Manual review</span>
         </div>
         <div className="stat-card">
           <div className="stat-card__value" style={{ color: 'var(--error)' }}>
@@ -246,9 +246,9 @@ function AdminApplications({ base }) {
               onChange={(e) => updateFilter({ elig: e.target.value })}
             >
               <option value="">Any</option>
-              {['Eligible', 'Review', 'Not Eligible'].map((o) => (
+              {['Eligible', 'Manual Review', 'Not Eligible'].map((o) => (
                 <option key={o} value={o}>
-                  {o === 'Review' ? 'Needs review' : o}
+                  {o}
                 </option>
               ))}
             </select>
@@ -701,9 +701,9 @@ function RecruiterApplications({ base }) {
         </div>
         <div className="stat-card">
           <div className="stat-card__value" style={{ color: 'var(--warning)' }}>
-            {count(null, 'Review')}
+            {count(null, 'Review') + count(null, 'Manual Review')}
           </div>
-          <span className="stat-card__label">Needs review</span>
+          <span className="stat-card__label">Manual review</span>
         </div>
         <div className="stat-card">
           <div className="stat-card__value" style={{ color: 'var(--error)' }}>
@@ -772,7 +772,7 @@ function RecruiterApplications({ base }) {
               onChange={(e) => updateFilter({ elig: e.target.value })}
             >
               <option value="">Any</option>
-              {['Eligible', 'Review', 'Not Eligible'].map((o) => (
+              {['Eligible', 'Manual Review', 'Not Eligible'].map((o) => (
                 <option key={o} value={o}>
                   {o}
                 </option>

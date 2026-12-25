@@ -68,13 +68,12 @@ function buildVerdictSummary(preview) {
   }
 
   if (reviews.length > 0) {
-    const names = reviews.slice(0, 2).map((x) => x.c.label).join('; ');
+    const names = reviews
+      .slice(0, 2)
+      .map((x) => `${x.c.label}${x.c.missingProof ? ` (verify: ${x.c.missingProof})` : ''}`)
+      .join('; ');
     const more = reviews.length > 2 ? ` (+${reviews.length - 2} more)` : '';
-    return `No mandatory failures found, but ${reviews.length} ${reviews.length === 1 ? 'check needs' : 'checks need'} manual verification: ${names}${more}.`;
-  }
-
-  if (preview.coverageStatus === 'evidence_dependent') {
-    return `All automated checks passed, but this programme requires supplemental equivalence verification.`;
+    return `Manual review needed for ${reviews.length} ${reviews.length === 1 ? 'check' : 'checks'}: ${names}${more}.`;
   }
 
   const fwNames = applicable.map((x) => x.fw).join(' & ');
@@ -107,7 +106,7 @@ function ReasonCard({ c, isNew }) {
 
       {c.missingProof && (
         <div className="scrutiny-reason-card__proof">
-          <strong>Missing proof:</strong> {c.missingProof}
+          <strong>What to verify / ask candidate:</strong> {c.missingProof}
         </div>
       )}
 
@@ -330,16 +329,6 @@ export default function ScrutinyDetail({ row, batchMeta }) {
               ))}
             </ul>
           </div>
-        </div>
-      )}
-
-      {row.reviewFlags?.includes('EVIDENCE_DEPENDENT_PROGRAMME') && (
-        <div className="alert alert--warning" style={{ marginBottom: 16 }}>
-          <IconAlert size={17} />
-          <span>
-            This programme is marked <strong>evidence-dependent</strong>. Verify discipline-specific
-            statutory or equivalence proof before making a final decision.
-          </span>
         </div>
       )}
 
