@@ -344,7 +344,16 @@ test('Mathematics & Physics in SET map to UGC only; SSM CS differs from SET CS; 
   assert.equal(unknown.frameworks.UGC.scope, 'UNRESOLVED');
   assert.equal(unknown.frameworks.AICTE.scope, 'UNRESOLVED');
 
-  assert.ok(listCoverageMatrix().length >= 50);
+  // Verify SEIY is completely removed and SSM/SHSS/SDA (including Design & Film Making) are UGC-only and implemented
+  const matrix = listCoverageMatrix();
+  assert.equal(matrix.length, 48); // 16 active departments × 3 posts
+  assert.ok(!matrix.some((row) => row.schoolId === 'SEIY'));
+  for (const row of matrix.filter((r) => ['SSM', 'SHSS', 'SDA'].includes(r.schoolId))) {
+    assert.equal(row.combinationPolicy, 'SINGLE_UGC', `${row.schoolId}|${row.department} should be SINGLE_UGC`);
+    assert.equal(row.ugcScope, 'APPLICABLE', `${row.schoolId}|${row.department} UGC scope`);
+    assert.equal(row.aicteScope, 'NOT_APPLICABLE', `${row.schoolId}|${row.department} AICTE scope`);
+    assert.equal(row.coverageStatus, 'implemented', `${row.schoolId}|${row.department} coverageStatus`);
+  }
   assert.ok(RULE_SOURCE_MATRIX.length >= 25);
 });
 

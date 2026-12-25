@@ -1008,7 +1008,7 @@ function evaluateUgcFramework(rawApp, mapping, cutoffUtc, evidence) {
           evidenceOrigin: 'education.phd.status',
           pass: null,
           missingProof:
-            'UGC Ph.D. exemption certificate (regular mode, two external examiners, open viva, two papers incl. one refereed, two presentations if registered before 11 July 2009)',
+            'Verify Ph.D. exemption certificate (regular mode, two external examiners, open viva, two papers incl. one refereed, and two presentations if registered before 11 July 2009) or ask candidate for NET/SET/SLET certificate.',
           explanation: 'An awarded Ph.D. is recorded without verified exemption certification. Confirm compliance under applicable UGC standards.',
         });
       }
@@ -1410,13 +1410,13 @@ function evaluateAicteFramework(rawApp, mapping, cutoffUtc, evidence) {
           pass: degPass === false && (ugDeg === 'other' || pgDeg === 'other') ? null : degPass,
           missingProof:
             degPass === null || (degPass === false && (ugDeg === 'other' || pgDeg === 'other'))
-              ? 'Degree equivalence confirmation for Engineering/Technology'
+              ? 'Ask candidate for degree certificate/transcript and confirm Engineering/Technology equivalence (B.E./B.Tech./B.S. + M.E./M.Tech./M.S., or integrated M.Tech.).'
               : null,
           explanation:
             degPass === true
               ? 'Qualifying Engineering/Technology degree combination recorded.'
-              : degPass === null
-                ? 'One or more qualifying degree fields are missing or marked Other and require review.'
+              : degPass === null || (degPass === false && (ugDeg === 'other' || pgDeg === 'other'))
+                ? 'One or more qualifying degree fields are missing or marked "Other" and require manual equivalence review.'
                 : 'Recorded degree combination does not satisfy the Engineering/Technology route.',
         }),
         evaluateAicteFirstClass({
@@ -2065,7 +2065,7 @@ export function classifyFrameworks(ugcStatus, aicteStatus, combinationPolicy = '
 }
 
 /**
- * Pure scrutiny evaluator implementing faculty-scrutiny-2026-12-v3.
+ * Pure scrutiny evaluator implementing faculty-scrutiny-2026-12-v4.
  * Never reads, computes, weights, or exposes any research score field.
  */
 export function evaluateScrutiny(rawApp, context = {}) {

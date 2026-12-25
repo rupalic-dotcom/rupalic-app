@@ -25,6 +25,7 @@ import {
 import { REQUIRED_DOCS } from '../validators/application.schema.js';
 import { summaryPdf } from '../services/pdf.service.js';
 import { refreshMasterExcel, streamMasterExcel } from '../services/excel.service.js';
+import { generateConsolidatedReport } from '../services/consolidatedReport.service.js';
 import { logAudit } from '../services/audit.service.js';
 import { allow } from '../middleware/rateLimit.js';
 import { uploadScrutinyWorkbook } from '../middleware/scrutinyUpload.js';
@@ -45,7 +46,10 @@ function safeFilename(name) {
 }
 
 function buildFilterSql(qs) {
-  const where = [];
+  const where = [
+    `UPPER(a.school) <> 'SEIY'`,
+    `LOWER(a.school) <> 'school of education, iks and yoga'`,
+  ];
   const args = [];
   const push = (sqlFragment, val) => {
     args.push(val);
@@ -56,9 +60,17 @@ function buildFilterSql(qs) {
     ['school', 'a.school'],
     ['department', 'a.department'],
     ['post', 'a.post'],
-    ['elig', 'a.elig_status'],
   ]) {
     if (qs[k]) push(`${col} = $?`, String(qs[k]));
+  }
+
+  if (qs.elig) {
+    const e = String(qs.elig);
+    if (e === 'Review' || e === 'Manual Review') {
+      where.push(`a.elig_status IN ('Review', 'Manual Review')`);
+    } else {
+      push(`a.elig_status = $?`, e);
+    }
   }
 
   if (qs.q) {
@@ -264,7 +276,11 @@ router.get(
   '/stats',
   asyncHandler(async (_req, res) => {
     const rows = await getAll(
-      'SELECT post, elig_status, COUNT(*)::int AS n FROM applications GROUP BY post, elig_status'
+      `SELECT post, elig_status, COUNT(*)::int AS n
+       FROM applications
+       WHERE UPPER(school) <> 'SEIY'
+         AND LOWER(school) <> 'school of education, iks and yoga'
+       GROUP BY post, elig_status`
     );
     return res.json({ byPostElig: rows });
   })
@@ -699,6 +715,71 @@ router.get(
     res.setHeader('Content-Disposition', 'attachment; filename="applications.xlsx"');
     res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     await streamMasterExcel(res, cfg);
+  })
+);
+
+router.get(
+  '/reports/consolidated.xlsx',
+  adminOnly,
+  asyncHandler(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cutoffRaw =
+      req.query?.cutoffDate !== undefined && String(req.query.cutoffDate).trim() !== ''
+        ? String(req.query.cutoffDate).trim()
+        : new Date().toISOString().slice(0, 10);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cutoffRaw) || !parseStrictIsoDate(cutoffRaw)) {
+      return res.status(400).json({
+        error: 'Provide a valid cutoff date in YYYY-MM-DD format.',
+        code: 'INVALID_CUTOFF_DATE',
+      });
+    }
+
+    const schoolRaw = String(req.query?.school ?? '').trim();
+    if (
+      schoolRaw.toUpperCase() === 'SEIY' ||
+      schoolRaw.toLowerCase() === 'school of education, iks and yoga'
+    ) {
+      return res.status(400).json({
+        error: 'School of Education, IKS and Yoga (SEIY) has been removed.',
+      });
+    }
+    const postRaw = String(req.query?.post ?? '').trim();
+
+    const { workbook, meta } = await generateConsolidatedReport({
+      cutoffDate: cutoffRaw,
+      school: schoolRaw,
+      post: postRaw,
+    });
+
+    await logAudit({
+      actorType: req.user.role,
+      actorId: req.user.uid,
+      actorName: req.user.user,
+      action: 'export_consolidated_report',
+      targetType: 'export',
+      targetId: 'consolidated.xlsx',
+      ip: req.ip,
+      meta: {
+        cutoffDate: meta.cutoffDate,
+        ruleIdentifier: meta.ruleIdentifier,
+        school: schoolRaw || 'ALL',
+        post: postRaw || 'ALL',
+        totalRows: meta.totalRows,
+        eligible: meta.eligible,
+        notEligible: meta.notEligible,
+        manualReview: meta.manualReview,
+      },
+    });
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="consolidated-eligibility-report-${meta.cutoffDate}.xlsx"`
+    );
+    res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    await workbook.xlsx.write(res);
+    return res.end();
   })
 );
 

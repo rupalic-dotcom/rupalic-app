@@ -155,7 +155,7 @@ export function StatusBadge({ value }) {
   if (['eligible', 'pass', 'submitted', 'active'].includes(key)) {
     tone = 'success';
     icon = <IconCheck size={12} />;
-  } else if (['review', 'draft', 'pending', 'added'].includes(key)) {
+  } else if (['review', 'manual review', 'draft', 'pending', 'added'].includes(key)) {
     tone = 'warning';
     icon = <IconClock size={12} />;
   } else if (['not eligible', 'fail', 'disabled', 'rejected', 'no'].includes(key)) {

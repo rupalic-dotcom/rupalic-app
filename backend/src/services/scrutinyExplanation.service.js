@@ -130,6 +130,87 @@ export function formatCriterionValue(value, units) {
 }
 
 /**
+ * Produce a concise, actionable plain-English reason string for an evaluated scrutiny result.
+ * Ensures Manual Review rows always state exactly why review is needed and what to verify/ask for.
+ */
+export function buildReasonSummary(preview) {
+  if (!preview) return 'No verified record available to evaluate.';
+
+  const applicableEntries = ['UGC', 'AICTE']
+    .map((fwKey) => ({ fwKey, fw: preview.frameworks?.[fwKey] }))
+    .filter(({ fw }) => fw && fw.scope !== 'NOT_APPLICABLE');
+
+  if (!applicableEntries.length) {
+    return 'Manual Review — No applicable regulatory framework is mapped for this programme. [Action: Confirm applicable UGC 2018 or AICTE 2019 framework and update programme mapping.]';
+  }
+
+  const dual = applicableEntries.length > 1;
+  const tag = (fwKey) => (dual ? `[${fwKey}] ` : '');
+
+  if (preview.coverageStatus === 'unresolved') {
+    const msg =
+      applicableEntries[0].fw.explanation ||
+      'Programme mapping is unresolved.';
+    return `Manual Review — Unmapped department: ${msg} [Action: Confirm applicable UGC 2018 or AICTE 2019 framework and update programme mapping.]`;
+  }
+
+  const failed = [];
+  const reviews = [];
+
+  for (const { fwKey, fw } of applicableEntries) {
+    for (const c of fw.criteria || []) {
+      if (!c.required) continue;
+      if (c.pass === false) failed.push({ fwKey, c });
+      else if (c.pass === null) reviews.push({ fwKey, c });
+    }
+  }
+
+  const formatFail = ({ fwKey, c }) => {
+    const detail = c.explanation || `${c.label}: actual ${formatCriterionValue(c.actual, c.units)}, required ${formatCriterionValue(c.needed, c.units)}`;
+    return `${tag(fwKey)}${c.label} — ${detail}`;
+  };
+
+  const formatReview = ({ fwKey, c }) => {
+    const detail = c.explanation || 'Requires manual verification.';
+    const action = c.missingProof
+      ? ` [Verify / Ask for: ${c.missingProof}]`
+      : ' [Verify supporting proof before deciding.]';
+    return `${tag(fwKey)}Manual Review: ${c.label} — ${detail}${action}`;
+  };
+
+  if (preview.status === 'Eligible') {
+    return 'Meets all required criteria';
+  }
+
+  const parts = [];
+  if (preview.status === 'Not Eligible') {
+    for (const item of failed) parts.push(formatFail(item));
+    for (const item of reviews) parts.push(`Also check — ${formatReview(item)}`);
+    if (!parts.length) {
+      parts.push('Did not meet mandatory eligibility criteria.');
+    }
+    return parts.join('; ');
+  }
+
+  // Manual Review overall verdict: lead with the exact review item(s) + action to take
+  if (preview.combinationReview) {
+    parts.push(
+      'Manual Review: Both UGC and AICTE apply, but the combination policy is unspecified. [Action: Confirm whether both frameworks are mandatory or either is sufficient.]'
+    );
+  }
+  for (const item of reviews) parts.push(formatReview(item));
+  for (const item of failed) {
+    parts.push(`Alternative route not met: ${formatFail(item)}`);
+  }
+  if (!parts.length) {
+    parts.push(
+      'Manual Review: Supporting evidence requires admin verification before assigning Eligible or Not Eligible.'
+    );
+  }
+  return parts.join('; ');
+}
+
+/**
  * Reconcile status & reason sets independently across workbook, stored assessment, and current preview.
  */
 export function buildComparison({ workbook, stored, preview, hasFailedCriteriaColumn }) {
@@ -242,7 +323,9 @@ export function buildComparison({ workbook, stored, preview, hasFailedCriteriaCo
       }
       continue;
     }
-    const mapped = STORED_KEY_MAP[sc.key] || [];
+    const mapped = activeFailingKeys.has(sc.key)
+      ? [sc.key]
+      : STORED_KEY_MAP[sc.key] || [];
     for (const k of mapped) {
       if (activeFailingKeys.has(k)) storedCoveredKeys.add(k);
     }
@@ -264,7 +347,9 @@ export function buildComparison({ workbook, stored, preview, hasFailedCriteriaCo
   } else {
     for (const sc of storedFailed) {
       if ((sc.key === 'postPhd' || sc.key === 'assoc') && ugcOnlyMapping) continue;
-      const mapped = STORED_KEY_MAP[sc.key] || [];
+      const mapped = activeFailingKeys.has(sc.key)
+        ? [sc.key]
+        : STORED_KEY_MAP[sc.key] || [];
       if (mapped.length && !mapped.some((k) => activeFailingKeys.has(k))) {
         resolvedKeys.push({ source: 'stored', label: sc.label });
       }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateApplication } from '../../src/validators/application.schema.js';
-import { emptyFormConfig } from '../../src/services/formConfig.service.js';
+import { emptyFormConfig, sanitizeConfig } from '../../src/services/formConfig.service.js';
 
 const edu = (pct = 75, degree = 'M.Tech.') => ({
   degree,
@@ -107,4 +107,34 @@ test('enforces ug/pg degree, marks <= outOf, netSet year, and nested arrays', ()
   assert.ok(res.errorSteps.includes(3));
   assert.ok(res.errorSteps.includes(4));
   assert.ok(res.errorSteps.includes(5));
+});
+
+test('rejects removed SEIY school and forces UGC general track for SSM/SHSS/SDA custom departments', () => {
+  const seiyRes = validateApplication(validPayload({ school: 'SEIY', department: 'Sanskrit' }), emptyFormConfig());
+  assert.equal(seiyRes.valid, false);
+  assert.ok(seiyRes.errors.some((e) => /Invalid school\/department/i.test(e)));
+
+  const badAdd = sanitizeConfig({
+    depts: { add: [{ school: 'SEIY', name: 'New Dept', track: 'general' }], hide: [] },
+  });
+  assert.ok(badAdd.error);
+
+  const forcedUgc = sanitizeConfig({
+    depts: {
+      add: [
+        { school: 'SSM', name: 'Applied Physics', track: 'engineering' },
+        { school: 'SHSS', name: 'Sociology', track: 'engineering' },
+        { school: 'SDA', name: 'Animation', track: 'engineering' },
+        { school: 'SET', name: 'Civil Engineering', track: 'engineering' },
+      ],
+      hide: ['SEIY|Sanskrit'],
+    },
+  });
+  assert.equal(forcedUgc.error, undefined);
+  const byName = Object.fromEntries(forcedUgc.config.depts.add.map((d) => [d.name, d.track]));
+  assert.equal(byName['Applied Physics'], 'general');
+  assert.equal(byName['Sociology'], 'general');
+  assert.equal(byName['Animation'], 'general');
+  assert.equal(byName['Civil Engineering'], 'engineering');
+  assert.deepEqual(forcedUgc.config.depts.hide, []);
 });

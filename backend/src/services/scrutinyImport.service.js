@@ -32,6 +32,7 @@ const STATUS_MAP = new Map([
   ['eligible', 'Eligible'],
   ['not eligible', 'Not Eligible'],
   ['review', 'Review'],
+  ['manual review', 'Manual Review'],
 ]);
 
 const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);

@@ -65,12 +65,10 @@ export const SCHOOLS = [
       sci('Film Making'),
     ],
   },
-  {
-    id: 'SEIY',
-    name: 'School of Education, IKS and Yoga',
-    departments: [sci('Sanskrit'), sci('IKS'), sci('Yoga'), sci('German')],
-  },
 ];
+
+// Schools strictly governed by UGC Regulations 2018 only (no AICTE norms applied)
+export const UGC_ONLY_SCHOOL_IDS = ['SSM', 'SHSS', 'SDA'];
 
 export const RELIGIONS = [
   'Hindu',

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 
-export const POLICY_ID = 'faculty-scrutiny-2026-12-v3';
+export const POLICY_ID = 'faculty-scrutiny-2026-12-v4';
 
 export const EXCLUDED_RESEARCH_SCORE_NOTE =
   'Research scores are excluded from this scrutiny preview by faculty instruction (23 December 2026). Publication counts, qualifying journal evidence, experience, and doctoral supervision checks remain mandatory where specified. This preview is advisory only and does not represent an amendment to UGC/AICTE regulations or a final compliance decision.';
@@ -80,9 +80,16 @@ export const POLICY_RULES = Object.freeze({
   }),
 });
 
+export const POLICY_SCOPE_OVERRIDES = Object.freeze({
+  ugcOnlySchools: Object.freeze(['SSM', 'SHSS', 'SDA']),
+  removedSchools: Object.freeze(['SEIY']),
+  sdaDesignFramework: 'SINGLE_UGC',
+  sdaCoverageStatus: 'implemented',
+});
+
 export const POLICY_FINGERPRINT = crypto
   .createHash('sha256')
-  .update(JSON.stringify(POLICY_RULES))
+  .update(JSON.stringify({ rules: POLICY_RULES, scope: POLICY_SCOPE_OVERRIDES }))
   .digest('hex')
   .slice(0, 12);
 

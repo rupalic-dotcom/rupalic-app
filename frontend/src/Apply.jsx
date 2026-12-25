@@ -1141,12 +1141,35 @@ export default function Apply() {
               {form.post && (
                 <div className="alert alert--info" style={{ marginTop: 20, marginBottom: 0 }}>
                   <span>
-                    {form.post === 'Assistant Professor' &&
-                      "Engineering departments: M.E./M.Tech. is mandatory (Ph.D. preferred). Other departments: Master's with ≥55% and NET/SET/SLET, or Ph.D."}
-                    {form.post === 'Associate Professor' &&
-                      'Ph.D. mandatory; ≥2 years post-Ph.D. (recognized institutions); ≥7 Scopus/Web of Science/UGC CARE papers; ≥8 years teaching/research in a university, college or accredited research institution.'}
-                    {form.post === 'Professor' &&
-                      'Ph.D. mandatory; ≥10 years teaching/research including ≥3 years as Associate Professor; ≥10 publications in peer-reviewed / UGC-listed / Scopus / Web of Science journals.'}
+                    {['SSM', 'SHSS', 'SDA'].includes(form.school) ||
+                    (form.school === 'SET' && ['Mathematics', 'Physics'].includes(form.department)) ? (
+                      <>
+                        {form.post === 'Assistant Professor' &&
+                          "UGC Regulations 2018: Master's degree with ≥55% marks (50% with verified relaxation) and NET / SET / SLET or verified Ph.D. exemption (or top-500 foreign Ph.D.)."}
+                        {form.post === 'Associate Professor' &&
+                          "UGC Regulations 2018: Good academic record, Ph.D. awarded, Master's ≥55% (or verified relaxation), ≥8 years teaching/research experience, and ≥7 distinct peer-reviewed / UGC-listed journal publications."}
+                        {form.post === 'Professor' &&
+                          'UGC Regulations 2018: Ph.D. awarded, scholarly standing, ≥10 years teaching/research experience, ≥10 distinct peer-reviewed / UGC-listed publications, and successful doctoral guidance (or outstanding professional route).'}
+                      </>
+                    ) : form.school === 'SBM' ? (
+                      <>
+                        {form.post === 'Assistant Professor' &&
+                          "AICTE Norms 2019 (Management): Bachelor's degree + MBA / PGDM / CA / ICWA / M.Com. with First Class or equivalent, and ≥2 years post-qualification experience."}
+                        {form.post === 'Associate Professor' &&
+                          'AICTE Norms 2019: Ph.D. awarded, First Class at UG or PG, ≥8 years experience (incl. ≥2 years post-Ph.D.), and ≥6 distinct qualifying journal papers.'}
+                        {form.post === 'Professor' &&
+                          'AICTE Norms 2019: Ph.D. awarded, First Class at UG or PG, ≥10 years experience (incl. ≥3 years as Associate Professor), and 10 qualifying papers (or 6 papers + 2 guided Ph.D.s) at Associate Professor level.'}
+                      </>
+                    ) : (
+                      <>
+                        {form.post === 'Assistant Professor' &&
+                          'Engineering (AICTE 2019): Relevant B.E./B.Tech./B.S. + M.E./M.Tech./M.S. (or integrated M.Tech.) with First Class, or INI post-bachelor Ph.D. with GATE/GPAT/CEED. Science, Humanities, and Design & Art follow UGC 2018 rules.'}
+                        {form.post === 'Associate Professor' &&
+                          'Engineering/Management follow AICTE 2019 (Ph.D., First Class, ≥8 yrs incl. 2 post-Ph.D., ≥6 papers). Science, Humanities, and Design & Art follow UGC 2018 (Ph.D., PG ≥55%, ≥8 yrs, ≥7 papers).'}
+                        {form.post === 'Professor' &&
+                          'Engineering/Management follow AICTE 2019 (Ph.D., First Class, ≥10 yrs incl. 3 as Assoc. Prof., 10 papers or 6+2 Ph.D.s). Science, Humanities, and Design & Art follow UGC 2018 (Ph.D., ≥10 yrs, ≥10 papers, doctoral guidance).'}
+                      </>
+                    )}
                   </span>
                 </div>
               )}

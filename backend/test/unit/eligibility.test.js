@@ -48,8 +48,14 @@ test('overlapping experience intervals merge without double counting', () => {
 
 test('postPhdYears excludes non-recognized orgType even if type is Research', () => {
   const app = baseApp({
+    education: {
+      ug: { degree: 'B.Tech.', percentage: 75, class: 'First Class' },
+      pg: { degree: 'M.Tech.', percentage: 78, class: 'First Class' },
+      phd: { status: 'Awarded', awardDate: '2018-01-01' },
+      netSet: { status: 'None' },
+    },
     experience: [
-      // Post-PhD Research role at Industry (should NOT count toward postPhdYears in v2)
+      // Post-PhD Research role at Industry (excluded from academic postPhdYears metric)
       { type: 'Research', designation: 'Research Associate / Scientist', orgType: 'Industry', from: '2019-01-01', to: '2025-01-01' },
       // Post-PhD Teaching role at College for 1 year only
       { type: 'Teaching', designation: 'Assistant Professor', orgType: 'College', from: '2024-01-01', to: '2025-01-01' },
@@ -59,26 +65,48 @@ test('postPhdYears excludes non-recognized orgType even if type is Research', ()
   assert.ok(m.postPhdYears >= 0.9 && m.postPhdYears <= 1.1, `expected ~1 yr, got ${m.postPhdYears}`);
   const elig = checkEligibility(app, { add: [], hide: [] }, NOW);
   assert.equal(elig.status, 'Not Eligible');
-  assert.equal(elig.criteria.find((c) => c.key === 'postPhd').pass, false);
+  // Under AICTE Associate Professor, total teaching+research+industry is ~6 yrs (< 8 yrs required)
+  assert.equal(elig.criteria.find((c) => c.key === 'AICTE.associate.experience').pass, false);
 });
 
-test('Associate Professor and Professor eligibility checks', () => {
-  assert.equal(checkEligibility(baseApp(), { add: [], hide: [] }, NOW).status, 'Eligible');
-  assert.equal(checkEligibility(baseApp({ post: 'Professor' }), { add: [], hide: [] }, NOW).status, 'Eligible');
-
-  const lowPubs = baseApp({
-    post: 'Professor',
-    publications: { journal: { scopus: 5, wos: 0, ugc: 0 }, uniqueQualifyingJournals: 5 },
+test('Associate Professor and Professor eligibility checks follow unified rules', () => {
+  const assocApp = baseApp({
+    education: {
+      ug: { degree: 'B.Tech.', percentage: 75, class: 'First Class' },
+      pg: { degree: 'M.Tech.', percentage: 78, class: 'First Class' },
+      phd: { status: 'Awarded', awardDate: '2018-01-01' },
+      netSet: { status: 'None' },
+    },
   });
-  assert.equal(checkEligibility(lowPubs, { add: [], hide: [] }, NOW).status, 'Not Eligible');
+  assert.equal(checkEligibility(assocApp, { add: [], hide: [] }, NOW).status, 'Eligible');
+  // AICTE Professor with career totals only requires appointment-level publication/supervision proof
+  const profElig = checkEligibility(baseApp({ ...assocApp, post: 'Professor' }), { add: [], hide: [] }, NOW);
+  assert.equal(profElig.status, 'Manual Review');
+  assert.match(profElig.reasonSummary, /Verify \/ Ask for:/);
+
+  const lowPubs = checkEligibility(
+    baseApp({
+      ...assocApp,
+      post: 'Professor',
+      publications: { journal: { scopus: 5, wos: 0, ugc: 0 }, uniqueQualifyingJournals: 5 },
+    }),
+    { add: [], hide: [] },
+    NOW
+  );
+  assert.equal(lowPubs.status, 'Not Eligible');
 });
 
-test('Assistant Professor engineering vs general tracks', () => {
+test('Assistant Professor engineering vs UGC tracks with actionable Manual Review reasons', () => {
   const engFail = checkEligibility(
     baseApp({
       post: 'Assistant Professor',
       department: 'Mechanical Engineering',
-      education: { pg: { degree: 'M.Sc.', percentage: 80 }, phd: { status: 'None' }, netSet: { status: 'None' } },
+      education: {
+        ug: { degree: 'B.Sc.', percentage: 70, class: 'First Class' },
+        pg: { degree: 'M.Sc.', percentage: 80, class: 'First Class' },
+        phd: { status: 'None' },
+        netSet: { status: 'None' },
+      },
     }),
     { add: [], hide: [] },
     NOW
@@ -89,12 +117,32 @@ test('Assistant Professor engineering vs general tracks', () => {
     baseApp({
       post: 'Assistant Professor',
       department: 'Mechanical Engineering',
-      education: { pg: { degree: 'Other', percentage: 80 }, phd: { status: 'None' }, netSet: { status: 'None' } },
+      education: {
+        ug: { degree: 'B.Tech.', percentage: 72, class: 'First Class' },
+        pg: { degree: 'Other', percentage: 80, class: 'First Class' },
+        phd: { status: 'None' },
+        netSet: { status: 'None' },
+      },
     }),
     { add: [], hide: [] },
     NOW
   );
-  assert.equal(engReview.status, 'Review');
+  assert.equal(engReview.status, 'Manual Review');
+  assert.match(engReview.reasonSummary, /Manual Review:/);
+  assert.match(engReview.reasonSummary, /Verify \/ Ask for:/);
+
+  const sdaDesignPass = checkEligibility(
+    baseApp({
+      post: 'Assistant Professor',
+      school: 'SDA',
+      department: 'Design',
+      education: { pg: { degree: 'M.Des.', percentage: 62 }, phd: { status: 'None' }, netSet: { status: 'NET' } },
+    }),
+    { add: [], hide: [] },
+    NOW
+  );
+  assert.equal(sdaDesignPass.status, 'Eligible');
+  assert.equal(sdaDesignPass.track, 'ugc');
 
   const genPass = checkEligibility(
     baseApp({
@@ -107,4 +155,5 @@ test('Assistant Professor engineering vs general tracks', () => {
     NOW
   );
   assert.equal(genPass.status, 'Eligible');
+  assert.equal(genPass.track, 'ugc');
 });

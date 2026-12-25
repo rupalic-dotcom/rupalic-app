@@ -255,14 +255,37 @@ export default function ApplicationDetail({ base }) {
               {a.elig.criteria.map((c) => (
                 <tr key={c.key}>
                   <td>
-                    {c.label}
-                    {!c.required && <span className="muted"> (preferred)</span>}
+                    <div>
+                      {c.label}
+                      {!c.required && <span className="muted"> (preferred)</span>}
+                    </div>
+                    {c.pass !== true && c.explanation && (
+                      <div className="muted text-sm" style={{ marginTop: 4 }}>
+                        {c.explanation}
+                      </div>
+                    )}
+                    {c.pass === null && c.missingProof && (
+                      <div
+                        className="text-sm"
+                        style={{ marginTop: 4, color: 'var(--warning)', fontWeight: 500 }}
+                      >
+                        What to verify / ask candidate: {c.missingProof}
+                      </div>
+                    )}
                   </td>
-                  <td>{String(c.needed)}</td>
-                  <td>{String(c.actual)}</td>
+                  <td>{c.needed == null ? '—' : String(c.needed)}</td>
+                  <td>{c.actual == null ? 'Missing' : String(c.actual)}</td>
                   <td>
                     <Badge
-                      v={c.pass === true ? 'PASS' : c.pass === false ? (c.required ? 'FAIL' : 'No') : 'Review'}
+                      v={
+                        c.pass === true
+                          ? 'PASS'
+                          : c.pass === false
+                            ? c.required
+                              ? 'FAIL'
+                              : 'No'
+                            : 'Manual Review'
+                      }
                     />
                   </td>
                 </tr>
@@ -272,7 +295,16 @@ export default function ApplicationDetail({ base }) {
         </div>
         <p className="field__hint" style={{ marginTop: 10, marginBottom: 0 }}>
           Computed from candidate-declared data; verify against original certificates. Rule set:{' '}
-          {a.elig.track === 'engineering' ? 'Engineering (AICTE/UGC)' : 'UGC general'}.
+          {a.elig.track === 'engineering'
+            ? 'Engineering (AICTE Norms 2019)'
+            : a.elig.track === 'management'
+              ? 'Management (AICTE Norms 2019)'
+              : a.elig.track === 'ugc'
+                ? 'UGC Regulations 2018 only'
+                : a.elig.track === 'unmapped'
+                  ? 'Programme mapping unresolved (Manual Review)'
+                  : 'UGC Regulations 2018'}
+          . Research scores are excluded.
         </p>
       </section>
 

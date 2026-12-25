@@ -172,7 +172,9 @@ function buildScrutinyCsv(rows, batch) {
             c.actual ?? '',
             c.needed ?? '',
             c.shortfall ?? '',
-            c.explanation || '',
+            c.missingProof
+              ? `${c.explanation || ''} [Verify / Ask for: ${c.missingProof}]`.trim()
+              : c.explanation || '',
             c.evidenceOrigin || '',
             ...tailCols,
           ]
