@@ -1,0 +1,14 @@
+To: demo.candidate@example.com
+Subject: Application submitted – DESPU/FR/2026/0001
+Attachments: DESPU-FR-2026-0001.pdf
+
+Your application is successfully submitted. We will contact you shortly. Thank You.
+
+Application No: DESPU/FR/2026/0001
+Post: Assistant Professor (Computer Science)
+
+A copy of your application form is attached. You can also sign in at http://localhost:5173 with this email address at any time to download it.
+
+For any query, reply to this email or write to recruitment2027-28@despu.edu.in.
+
+DES Pune University, Pune
