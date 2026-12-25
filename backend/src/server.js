@@ -3,7 +3,7 @@ import { closePool, initPool } from './db/pool.js';
 import { migrate } from './db/migrate.js';
 import { seedAdmin } from './middleware/auth.js';
 import { pruneExpiredRateLimits } from './middleware/rateLimit.js';
-import { cleanupTempDir, initStorage } from './services/storage.service.js';
+import { cleanupTempDir, initStorage, processCleanupQueue } from './services/storage.service.js';
 import { initMailer } from './services/notify.service.js';
 import { flushMasterExcel } from './services/excel.service.js';
 import { createApp } from './app.js';
@@ -38,11 +38,21 @@ async function start() {
   await migrate();
   await seedAdmin();
   await cleanupTempDir();
+  await processCleanupQueue().catch((err) =>
+    console.warn('[storage] cleanup queue run failed:', err.message)
+  );
   await pruneExpiredRateLimits();
 
-  // Periodic housekeeping (temp upload dir + expired rate-limit entries)
+  if (CONFIG.isProd && CONFIG.storageBackend === 'local') {
+    console.warn(
+      '[storage] WARNING: running in production with STORAGE_BACKEND=local. Configure Cloudinary (STORAGE_BACKEND=cloudinary) or attach a persistent volume.'
+    );
+  }
+
+  // Periodic housekeeping (temp upload dir + deferred asset deletions + expired rate-limit entries)
   maintenanceTimer = setInterval(() => {
     cleanupTempDir().catch(() => {});
+    processCleanupQueue().catch(() => {});
     pruneExpiredRateLimits().catch(() => {});
   }, 30 * 60 * 1000);
   maintenanceTimer.unref();

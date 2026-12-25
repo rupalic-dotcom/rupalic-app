@@ -1,6 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, downloadAdminFile, openAdminFile } from '../api.js';
+import {
+  api,
+  downloadAdminDocument,
+  fetchProtectedBlob,
+  getStaff,
+  openAdminDocument,
+  openAdminFile,
+  replaceAdminDocument,
+} from '../api.js';
 import { Badge } from './shared.jsx';
 import { LoadingState } from '../components/ui.jsx';
 import {
@@ -10,6 +18,8 @@ import {
   IconDownload,
   IconExternalLink,
   IconFile,
+  IconUpload,
+  IconClose,
 } from '../components/Icons.jsx';
 
 const KV = ({ items }) => (
@@ -40,14 +50,109 @@ export default function ApplicationDetail({ base }) {
   const { id } = useParams();
   const [a, setA] = useState(null);
   const [err, setErr] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [docBusyId, setDocBusyId] = useState(null);
+  const [docMsg, setDocMsg] = useState('');
+  const [docErr, setDocErr] = useState('');
+  const replaceInputRef = useRef(null);
+  const replaceTargetRef = useRef(null);
+  const isAdmin = getStaff()?.role === 'admin';
 
   useEffect(() => {
     setA(null);
     setErr('');
+    setDocMsg('');
+    setDocErr('');
     api('/admin/applications/' + id)
       .then(setA)
       .catch((e) => setErr(e.message || 'Could not load application details.'));
   }, [id]);
+
+  useEffect(() => {
+    return () => {
+      if (preview?.url) URL.revokeObjectURL(preview.url);
+    };
+  }, [preview]);
+
+  const closePreview = () => {
+    setPreview((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  };
+
+  const openPreview = async (doc) => {
+    setDocErr('');
+    setPreviewLoading(true);
+    try {
+      const blob = await fetchProtectedBlob(`/admin/documents/${doc.id}?disposition=inline`, {
+        admin: true,
+      });
+      const url = URL.createObjectURL(blob);
+      setPreview((prev) => {
+        if (prev?.url) URL.revokeObjectURL(prev.url);
+        return {
+          id: doc.id,
+          label: a?.docLabels?.[doc.doc_type] || doc.doc_type,
+          filename: doc.filename,
+          mime: doc.mime || blob.type,
+          url,
+        };
+      });
+    } catch (e) {
+      setDocErr(e.message || 'Could not preview document.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const triggerReplace = (doc) => {
+    setDocMsg('');
+    setDocErr('');
+    replaceTargetRef.current = doc;
+    if (replaceInputRef.current) {
+      replaceInputRef.current.accept =
+        doc.doc_type === 'photo'
+          ? 'image/jpeg,image/png'
+          : 'application/pdf,image/jpeg,image/png';
+      replaceInputRef.current.value = '';
+      replaceInputRef.current.click();
+    }
+  };
+
+  const onReplaceSelected = async (ev) => {
+    const file = ev.target.files?.[0];
+    const target = replaceTargetRef.current;
+    ev.target.value = '';
+    if (!file || !target) return;
+
+    setDocMsg('');
+    setDocErr('');
+    setDocBusyId(target.id);
+    try {
+      const res = await replaceAdminDocument(target.id, file);
+      if (res?.document) {
+        setA((prev) =>
+          prev
+            ? {
+                ...prev,
+                documents: prev.documents.map((d) =>
+                  d.id === target.id ? res.document : d
+                ),
+              }
+            : prev
+        );
+        if (preview?.id === target.id) closePreview();
+        setDocMsg(`Replaced "${a?.docLabels?.[target.doc_type] || target.doc_type}" successfully.`);
+      }
+    } catch (e) {
+      setDocErr(e.message || 'Could not replace document.');
+    } finally {
+      setDocBusyId(null);
+      replaceTargetRef.current = null;
+    }
+  };
 
   if (err) {
     return (
@@ -100,7 +205,7 @@ export default function ApplicationDetail({ base }) {
           type="button"
           className="btn btn--secondary btn--sm"
           onClick={() =>
-            openAdminFile(
+            openAdminDocument(
               `/admin/applications/${a.id}/form.pdf`,
               `${a.app_no.replaceAll('/', '-')}.pdf`
             )
@@ -417,22 +522,145 @@ export default function ApplicationDetail({ base }) {
         <h2 className="surface-card__title" style={{ marginBottom: 12 }}>
           Uploaded documents
         </h2>
-        <div className="flex-row">
+        <input
+          ref={replaceInputRef}
+          type="file"
+          style={{ display: 'none' }}
+          onChange={onReplaceSelected}
+        />
+        {docErr && (
+          <div className="alert alert--error" role="alert" style={{ marginBottom: 12 }}>
+            <IconAlert size={16} />
+            <span>{docErr}</span>
+          </div>
+        )}
+        {docMsg && (
+          <div className="alert alert--success" role="status" style={{ marginBottom: 12 }}>
+            <span>{docMsg}</span>
+          </div>
+        )}
+        <div className="flex-row" style={{ flexWrap: 'wrap', gap: 8 }}>
           {a.documents.map((x) => (
-            <button
+            <div
               key={x.id}
-              type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={() => downloadAdminFile(`/admin/documents/${x.id}`, x.filename)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                flexWrap: 'wrap',
+              }}
             >
-              <IconFile size={14} />
-              <span>
-                {a.docLabels?.[x.doc_type] || x.doc_type} ({Math.max(1, Math.round(x.size / 1024))} KB)
-              </span>
-            </button>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                disabled={previewLoading || docBusyId === x.id}
+                onClick={() => openPreview(x)}
+                title="Preview document"
+              >
+                <IconFile size={14} />
+                <span>
+                  {a.docLabels?.[x.doc_type] || x.doc_type} ({Math.max(1, Math.round(x.size / 1024))} KB)
+                </span>
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={docBusyId === x.id}
+                onClick={() => downloadAdminDocument(`/admin/documents/${x.id}`, x.filename)}
+                title={`Download ${x.filename}`}
+              >
+                <IconDownload size={13} />
+              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  disabled={docBusyId === x.id}
+                  onClick={() => triggerReplace(x)}
+                  title="Replace document"
+                >
+                  <IconUpload size={13} />
+                  <span>{docBusyId === x.id ? 'Uploading…' : 'Replace'}</span>
+                </button>
+              )}
+            </div>
           ))}
         </div>
       </section>
+
+      {preview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${preview.label}`}
+          onClick={closePreview}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.65)',
+            zIndex: 1000,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <div
+            className="surface-card"
+            onClick={(ev) => ev.stopPropagation()}
+            style={{
+              width: 'min(960px, 95vw)',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              margin: 0,
+              overflow: 'hidden',
+            }}
+          >
+            <div className="flex-row" style={{ marginBottom: 12, justifyContent: 'space-between' }}>
+              <div>
+                <strong>{preview.label}</strong>
+                <div className="muted text-sm">{preview.filename}</div>
+              </div>
+              <div className="flex-row" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() =>
+                    downloadAdminDocument(`/admin/documents/${preview.id}`, preview.filename)
+                  }
+                >
+                  <IconDownload size={14} />
+                  <span>Download</span>
+                </button>
+                <button
+                  type="button"
+                  className="icon-close-btn"
+                  aria-label="Close preview"
+                  onClick={closePreview}
+                >
+                  <IconClose size={18} />
+                </button>
+              </div>
+            </div>
+            <div style={{ flex: 1, overflow: 'auto', textAlign: 'center', minHeight: 280 }}>
+              {String(preview.mime || '').startsWith('image/') ? (
+                <img
+                  src={preview.url}
+                  alt={preview.filename}
+                  style={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain', borderRadius: 6 }}
+                />
+              ) : (
+                <iframe
+                  src={preview.url}
+                  title={preview.filename}
+                  style={{ width: '100%', height: '72vh', border: '1px solid var(--border)', borderRadius: 6 }}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {(a.custom || []).some((f) => d.custom?.[f.id]) && (
         <section className="surface-card">

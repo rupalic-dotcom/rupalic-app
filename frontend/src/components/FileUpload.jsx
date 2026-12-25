@@ -47,6 +47,7 @@ export default function FileUpload({ d, req, why, files, setFiles, showErrors })
   const okTypes = isPhoto
     ? ['image/jpeg', 'image/png']
     : ['application/pdf', 'image/jpeg', 'image/png'];
+  const okExts = isPhoto ? ['.jpg', '.jpeg', '.png'] : ['.pdf', '.jpg', '.jpeg', '.png'];
   const short = d.label.split(' (')[0];
   const err = bad || (req && !has ? `${short}: please upload the file` : '');
 
@@ -68,7 +69,13 @@ export default function FileUpload({ d, req, why, files, setFiles, showErrors })
       setFiles((x) => ({ ...x, [d.key]: [] }));
       return;
     }
-    if (list.some((f) => !okTypes.includes(f.type))) {
+    if (
+      list.some((f) => {
+        const dot = f.name.lastIndexOf('.');
+        const ext = dot >= 0 ? f.name.slice(dot).toLowerCase() : '';
+        return !okTypes.includes(f.type) || !okExts.includes(ext);
+      })
+    ) {
       setBad(isPhoto ? 'Photo must be a JPG or PNG image.' : 'Only PDF, JPG or PNG files are allowed.');
       e.target.value = '';
       setFiles((x) => ({ ...x, [d.key]: [] }));

@@ -1,6 +1,7 @@
 import express from 'express';
-import { getAll, getOne, query } from '../db/pool.js';
+import { getAll, getOne, query, withTransaction } from '../db/pool.js';
 import { adminOnly, staffAuth } from '../middleware/auth.js';
+import { dropTempFiles, uploadSingleDocument } from '../middleware/upload.js';
 import {
   adminView,
   docLabels,
@@ -10,7 +11,18 @@ import {
 } from '../services/formConfig.service.js';
 import { DecryptionError, decrypt, hashPw, maskAadhaar } from '../services/crypto.service.js';
 import { normalizeApplication } from '../services/eligibility.service.js';
-import { getReadStream } from '../services/storage.service.js';
+import {
+  applicationPdfAssetFromRow,
+  deleteDocumentAsset,
+  documentAssetFromRow,
+  enqueueAssetCleanup,
+  generateAssetSignedUrl,
+  getActiveStorageBackend,
+  getAssetReadStream,
+  safeDeleteIfUnreferenced,
+  uploadDocumentAsset,
+} from '../services/storage.service.js';
+import { REQUIRED_DOCS } from '../validators/application.schema.js';
 import { summaryPdf } from '../services/pdf.service.js';
 import { refreshMasterExcel, streamMasterExcel } from '../services/excel.service.js';
 import { logAudit } from '../services/audit.service.js';
@@ -281,7 +293,10 @@ router.get(
 
     const cfg = await getConfig();
     const documents = await getAll(
-      'SELECT id, doc_type, filename, mime, size FROM documents WHERE application_id = $1 ORDER BY id ASC',
+      `SELECT id, doc_type, filename, mime, size, storage_provider, resource_type, file_format, uploaded_at
+       FROM documents
+       WHERE application_id = $1
+       ORDER BY id ASC`,
       [id]
     );
 
@@ -319,6 +334,42 @@ router.get(
 );
 
 router.get(
+  '/documents/:id/url',
+  asyncHandler(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
+    const d = await getOne('SELECT * FROM documents WHERE id = $1', [id]);
+    if (!d) return res.status(404).json({ error: 'Not found' });
+
+    const inline = req.query.disposition === 'inline';
+    const asset = documentAssetFromRow(d);
+    const signed = generateAssetSignedUrl(asset, { attachment: !inline });
+
+    await logAudit({
+      actorType: req.user.role,
+      actorId: req.user.uid,
+      actorName: req.user.user,
+      action: inline ? 'preview_document' : 'download_document',
+      targetType: 'document',
+      targetId: id,
+      ip: req.ip,
+      meta: { applicationId: d.application_id, docType: d.doc_type, provider: asset.provider, signedUrl: Boolean(signed) },
+    });
+
+    if (signed) return res.json(signed);
+    return res.json({
+      provider: asset.provider,
+      url: null,
+      proxyPath: `/admin/documents/${id}${inline ? '?disposition=inline' : ''}`,
+      filename: asset.filename,
+      mime: asset.mime,
+      resourceType: asset.resourceType,
+    });
+  })
+);
+
+router.get(
   '/documents/:id',
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
@@ -326,21 +377,27 @@ router.get(
     const d = await getOne('SELECT * FROM documents WHERE id = $1', [id]);
     if (!d) return res.status(404).end();
 
-    const stream = await getReadStream(d.storage_key);
+    const inline = req.query.disposition === 'inline';
+    const asset = documentAssetFromRow(d);
+    const stream = await getAssetReadStream(asset, { attachment: !inline });
     await logAudit({
       actorType: req.user.role,
       actorId: req.user.uid,
       actorName: req.user.user,
-      action: 'download_document',
+      action: inline ? 'preview_document' : 'download_document',
       targetType: 'document',
       targetId: id,
       ip: req.ip,
-      meta: { applicationId: d.application_id, docType: d.doc_type },
+      meta: { applicationId: d.application_id, docType: d.doc_type, provider: asset.provider },
     });
 
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Disposition', `attachment; filename="${safeFilename(d.filename)}"`);
-    res.type(d.mime);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader(
+      'Content-Disposition',
+      `${inline ? 'inline' : 'attachment'}; filename="${safeFilename(asset.filename)}"`
+    );
+    res.type(asset.mime);
     stream.on('error', (err) => {
       console.error('[doc stream]', err.message);
       if (!res.headersSent) res.status(404).end();
@@ -350,15 +407,189 @@ router.get(
   })
 );
 
-router.get(
-  '/applications/:id/form.pdf',
+router.put(
+  '/documents/:id',
+  adminOnly,
+  asyncHandler(async (req, res, next) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
+    const existing = await getOne('SELECT * FROM documents WHERE id = $1', [id]);
+    if (!existing) return res.status(404).json({ error: 'Document not found' });
+    req.targetDocument = existing;
+    return next();
+  }),
+  uploadSingleDocument,
+  asyncHandler(async (req, res) => {
+    const existing = req.targetDocument;
+    const oldAsset = documentAssetFromRow(existing);
+    const mime = req.file.detectedMime || req.file.mimetype;
+    const ext = mime === 'application/pdf' ? '.pdf' : mime === 'image/png' ? '.png' : '.jpg';
+    const provider = getActiveStorageBackend();
+    const localKey = `uploads/${existing.application_id}/${existing.doc_type}-${Date.now()}${ext}`;
+    let newAsset = null;
+
+    try {
+      // 1. Upload and verify the replacement asset BEFORE modifying the database
+      newAsset = await uploadDocumentAsset({
+        filePath: req.file.path,
+        docType: existing.doc_type,
+        originalFilename: req.file.originalname || `${existing.doc_type}${ext}`,
+        mime,
+        size: req.file.size,
+        localKey,
+        deliveryType: 'authenticated',
+        provider,
+      });
+
+      // 2. Commit DB reference update atomically
+      const updated = await withTransaction(async (client) => {
+        const row = await getOne(
+          `UPDATE documents
+           SET filename = $1,
+               storage_key = $2,
+               mime = $3,
+               size = $4,
+               storage_provider = $5,
+               cloudinary_asset_id = $6,
+               cloudinary_public_id = $7,
+               resource_type = $8,
+               delivery_type = $9,
+               file_format = $10,
+               folder = $11,
+               asset_version = $12,
+               etag = $13,
+               uploaded_at = $14::timestamptz
+           WHERE id = $15
+           RETURNING id, doc_type, filename, mime, size, storage_provider, resource_type, file_format, uploaded_at`,
+          [
+            newAsset.originalFilename,
+            newAsset.storageKey,
+            newAsset.mime,
+            newAsset.size,
+            newAsset.provider,
+            newAsset.assetId,
+            newAsset.publicId,
+            newAsset.resourceType,
+            newAsset.deliveryType,
+            newAsset.format,
+            newAsset.folder,
+            newAsset.version,
+            newAsset.etag,
+            newAsset.uploadedAt,
+            existing.id,
+          ],
+          client
+        );
+
+        await logAudit(
+          {
+            actorType: req.user.role,
+            actorId: req.user.uid,
+            actorName: req.user.user,
+            action: 'replace_document',
+            targetType: 'document',
+            targetId: existing.id,
+            ip: req.ip,
+            meta: {
+              applicationId: existing.application_id,
+              docType: existing.doc_type,
+              previousProvider: oldAsset.provider,
+              newProvider: newAsset.provider,
+            },
+          },
+          client
+        );
+
+        return row;
+      });
+
+      // 3. Delete previous asset ONLY after DB commit & confirming it is no longer referenced
+      const cleanup = await safeDeleteIfUnreferenced(oldAsset);
+      return res.json({ document: updated, previousAssetCleanup: cleanup });
+    } catch (err) {
+      if (newAsset) {
+        try {
+          await deleteDocumentAsset(newAsset);
+        } catch (delErr) {
+          await enqueueAssetCleanup(newAsset, delErr.message);
+        }
+      }
+      throw err;
+    } finally {
+      await dropTempFiles(req.file);
+    }
+  })
+);
+
+router.delete(
+  '/documents/:id',
+  adminOnly,
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) return res.status(404).end();
-    const a = await getOne('SELECT app_no, pdf_key FROM applications WHERE id = $1', [id]);
-    if (!a?.pdf_key) return res.status(404).end();
+    if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
+    const existing = await getOne('SELECT * FROM documents WHERE id = $1', [id]);
+    if (!existing) return res.status(404).json({ error: 'Document not found' });
 
-    const stream = await getReadStream(a.pdf_key);
+    // Retention safeguard: prevent deleting the sole copy of a mandatory document
+    if (REQUIRED_DOCS.includes(existing.doc_type)) {
+      const siblingCount = await getOne(
+        'SELECT COUNT(*)::int AS n FROM documents WHERE application_id = $1 AND doc_type = $2',
+        [existing.application_id, existing.doc_type]
+      );
+      if ((siblingCount?.n || 0) <= 1) {
+        return res.status(409).json({
+          error: 'Required documents cannot be deleted directly. Upload a replacement instead.',
+        });
+      }
+    }
+
+    const oldAsset = documentAssetFromRow(existing);
+    await withTransaction(async (client) => {
+      await query('DELETE FROM documents WHERE id = $1', [id], client);
+      await logAudit(
+        {
+          actorType: req.user.role,
+          actorId: req.user.uid,
+          actorName: req.user.user,
+          action: 'delete_document',
+          targetType: 'document',
+          targetId: id,
+          ip: req.ip,
+          meta: {
+            applicationId: existing.application_id,
+            docType: existing.doc_type,
+            provider: oldAsset.provider,
+          },
+        },
+        client
+      );
+    });
+
+    const cleanup = await safeDeleteIfUnreferenced(oldAsset);
+    return res.json({ ok: true, id, assetCleanup: cleanup });
+  })
+);
+
+router.get(
+  '/applications/:id/form.pdf/url',
+  asyncHandler(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
+    const a = await getOne(
+      `SELECT app_no, pdf_key, pdf_storage_provider, pdf_cloudinary_asset_id,
+              pdf_cloudinary_public_id, pdf_resource_type, pdf_delivery_type, pdf_file_format, pdf_size
+       FROM applications
+       WHERE id = $1`,
+      [id]
+    );
+    if (!a || (!a.pdf_key && !a.pdf_cloudinary_public_id)) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+
+    const inline = req.query.disposition !== 'attachment';
+    const asset = applicationPdfAssetFromRow(a);
+    const signed = generateAssetSignedUrl(asset, { attachment: !inline });
     await logAudit({
       actorType: req.user.role,
       actorId: req.user.uid,
@@ -367,13 +598,54 @@ router.get(
       targetType: 'application',
       targetId: id,
       ip: req.ip,
-      meta: { appNo: a.app_no },
+      meta: { appNo: a.app_no, provider: asset.provider, signedUrl: Boolean(signed) },
+    });
+
+    if (signed) return res.json(signed);
+    return res.json({
+      provider: asset.provider,
+      url: null,
+      proxyPath: `/admin/applications/${id}/form.pdf`,
+      filename: asset.filename,
+      mime: 'application/pdf',
+      resourceType: 'raw',
+    });
+  })
+);
+
+router.get(
+  '/applications/:id/form.pdf',
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(404).end();
+    const a = await getOne(
+      `SELECT app_no, pdf_key, pdf_storage_provider, pdf_cloudinary_asset_id,
+              pdf_cloudinary_public_id, pdf_resource_type, pdf_delivery_type, pdf_file_format, pdf_size
+       FROM applications
+       WHERE id = $1`,
+      [id]
+    );
+    if (!a || (!a.pdf_key && !a.pdf_cloudinary_public_id)) return res.status(404).end();
+
+    const inline = req.query.disposition !== 'attachment';
+    const asset = applicationPdfAssetFromRow(a);
+    const stream = await getAssetReadStream(asset, { attachment: !inline });
+    await logAudit({
+      actorType: req.user.role,
+      actorId: req.user.uid,
+      actorName: req.user.user,
+      action: 'download_form_pdf',
+      targetType: 'application',
+      targetId: id,
+      ip: req.ip,
+      meta: { appNo: a.app_no, provider: asset.provider },
     });
 
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader(
       'Content-Disposition',
-      `inline; filename="${safeFilename(a.app_no.replaceAll('/', '-'))}.pdf"`
+      `${inline ? 'inline' : 'attachment'}; filename="${safeFilename(asset.filename)}"`
     );
     res.type('application/pdf');
     stream.on('error', (err) => {
